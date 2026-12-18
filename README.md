@@ -18,7 +18,9 @@ O an söylenen satır büyük ve parlak, söylenmiş satırlar üstte soluk, sı
 - **Tam ekranda görünür:** Pencere sürekli en üstte tutulur ve odak çalmaz; oyunun içinde tıklarsan oyun küçülmez.
 - **Oyunlar için kenarlıksız tam ekran:** `Ctrl+Alt+F` ile öndeki oyunu (ör. Minecraft) kenarlıksız tam ekrana çevirir, böylece sözler oyunun üstünde kalır.
 - **Kilitleme:** Tıklamalar pencereden geçip arkadaki uygulamaya gider.
-- **Senkron ayarı:** Sözler önde/geride kalıyorsa 0.3 sn'lik adımlarla düzeltilebilir.
+- **Otomatik senkron:** Uygulama şarkıyı dinleyip sözleri kendisi oturtur; ileri-geri ayar yapmana gerek kalmaz.
+- **Doğru söz sürümü:** Süresi Spotify'daki şarkıyla tutan söz kaydı seçilir; tutmazsa uyarır ve başka sürüme tek tıkla geçilir.
+- **Şarkıya özel senkron:** Bir şarkıda yapılan ayar (otomatik ya da elle) yalnızca o şarkıya kaydedilir, diğerlerini bozmaz.
 - **Ayarlar hatırlanır:** Konum, boyut, tema, yazı boyutu bir sonraki açılışta aynen gelir.
 - **Windows ile başlat** seçeneği.
 - **Önbellek:** Bir kez bulunan sözler bilgisayarda saklanır, tekrar indirilmez.
@@ -60,6 +62,7 @@ Kurulan paketler:
 | `PySide6` | Pencere ve animasyonlar (Qt) |
 | `requests` | Sözleri internetten indirmek |
 | `winrt-*` | Windows'tan Spotify'ın çalan şarkısını ve süresini okumak |
+| `numpy`, `soundcard` | Otomatik senkron için bilgisayarın sesini dinleyip çözümlemek |
 
 > Bu adımı atlarsan da sorun değil: `Baslat.bat` ilk açılışta eksik paketleri kendisi kurar.
 
@@ -103,7 +106,9 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 - **Arka plan saydamlığı:** `%0` seçilirse sadece yazı görünür.
 - **Ortalı yazı:** Varsayılan Spotify gibi sola yaslıdır.
 - **Şarkı adını göster:** Üstteki "▶ Şarkı • Sanatçı" satırı.
-- **Senkron ayarı:** Sözler şarkının gerisinde ya da önünde kalıyorsa düzeltir.
+- **Bu şarkının senkronu:** Sözler hâlâ önde/geride kalıyorsa 0.3 sn'lik adımlarla elle düzeltir. Elle ayar o şarkı için otomatik senkronu kapatır; **Sıfırla** dersen otomatik senkron yeniden dener.
+- **Otomatik senkron (sesi dinleyerek):** Açık/kapalı. Altındaki *durum* satırı ne yaptığını gösterir: *dinleniyor*, *henüz emin değil*, *oturdu (+0.2 sn)*.
+- **Başka söz sürümü dene (1/5):** Bulunan söz kayıtları arasında geçiş yapar; seçimin hatırlanır.
 - **Minecraft'ı kenarlıksız tam ekran yap / geri al**
 - **Ekranın ortasına getir:** Pencere ekran dışında kaldıysa kurtarır.
 - **Bu şarkının sözlerini yeniden ara**
@@ -130,7 +135,9 @@ Bu kısayol Minecraft'a özel değildir; pencere modunda çalışabilen çoğu o
 ```
  Spotify ──► Windows medya denetimleri (SMTC) ──► MediaWatcher ──┐
                                                                  ├──► LyricsOverlay (Qt penceresi, 60 fps)
- lrclib.net ◄── LyricsFetcher (şarkı adı + sanatçı + süre) ──────┘
+ lrclib.net ◄── LyricsFetcher (şarkı adı + sanatçı + süre) ──────┤
+                                                                 │
+ Hoparlör sesi (loopback) ──► AutoSync (vokal ↔ söz eşleştirme) ─┘
 ```
 
 ### 1. Çalan şarkıyı ve süreyi okuma
@@ -145,9 +152,24 @@ Spotify konumu her saniye göndermez; sadece "şu an 1:54'teydi, bu bilgi şu sa
 2. Albümsüz tam eşleşme
 3. Temizlenmiş adla arama (`(Remastered)`, `(feat. …)`, `- Live` gibi ekler atılır), süresi en yakın sonucu seçer
 
+Bulunan bütün kayıtlar aday olarak saklanır ve şu sırayla dizilir: **süresi Spotify'daki şarkıyla tutanlar** (en fazla 2 sn fark), zamanlamalı olanlar, adı birebir aynı olanlar, süre farkı en az olanlar. Sözlerin kaymasının en sık nedeni başka bir sürüme (radyo / albüm / canlı) ait söz kaydıdır; bu sıralama onu baştan eler. Tutan kayıt yoksa başlıkta **"⚠ farklı sürüm, kayabilir"** yazar ve menüden diğer adaylara geçilebilir.
+
 Zamanlamalı sözler LRC biçimindedir (`[00:29.52] Gözyaşım kurak, bak bu son durak`) ve satır satır ayrıştırılır. Sadece düz sözler bulunursa satırlar şarkı süresine eşit dağıtılır ve başlıkta **"(zamanlama tahmini)"** yazar. Sonuç `%LOCALAPPDATA%\SpotifySozler\cache` klasörüne kaydedilir.
 
-### 3. Çizim ve animasyon
+### 3. Otomatik senkron
+Söz kaydı doğru sürüme ait olsa bile zamanlaması birkaç saniye kayık olabilir. Uygulama bunu tuşa basmadan kendisi düzeltir:
+
+1. **Sesi dinler.** Windows'un "loopback" özelliğiyle hoparlöre giden ses, 16 kHz stereo olarak okunur. Ses **kaydedilmez, hiçbir yere gönderilmez**; sadece anlık olarak sayılara çevrilir.
+2. **Vokali ayırır.** Şarkılarda vokal neredeyse her zaman ortadadır (iki kanalda eşit), enstrümanlar sağa-sola yayılır. Her 20 ms'de 200–4000 Hz bandında orta kanalın (L+R) yan kanala (L−R) göre baskın olduğu kısmın enerjisi hesaplanır: bu "şu an vokal var mı" sinyalidir.
+3. **Sözlerle karşılaştırır.** Sözlerden iki beklenti çıkarılır: *satır söylenirken vokal yüksek olmalı* ve *satır başlarında vokal yükselmeli*. Ses sinyali bu beklentilerle −8 ile +8 sn arasındaki her kaydırma için (0.05 sn adımla) karşılaştırılır ve en iyi örtüşen kaydırma bulunur.
+4. **Emin olmadan dokunmaz.** En iyi kaydırma, ondan uzaktaki ikinci adaydan belirgin şekilde iyi olmalı ve **en az 10 sn arayla yapılan iki ayrı tahmin birbirini tutmalı**. Nakaratların tekrarlanmasından doğan yanlış eşleşmeler böylece elenir. Şarkı vokalsiz ya da vokal ortada değilse uygulama hiçbir şeyi değiştirmez.
+5. **Oturunca bırakır.** Kaydırma kesinleşince o şarkı (ve seçili söz sürümü) için kaydedilir ve dinleme durur; şarkı tekrar çaldığında tekrar dinlemeye gerek kalmaz. Genelde 40–70 sn içinde oturur. Bir tahmin yaklaşık 40 ms sürer, oyun oynarken fark edilmez.
+
+Sözler kaydırılınca zıplamaz; ekrandaki zaman yeni değere yumuşakça kayar.
+
+Testlerde sözler bilerek −5 ile +7 sn arasında kaydırıldı; uygulama 60 sn dinlemeden sonra hepsini 0.1 sn hassasiyetle geri buldu.
+
+### 4. Çizim ve animasyon
 `LyricsOverlay`, çerçevesiz ve saydam bir **PySide6 (Qt)** penceresidir; her şeyi `QPainter` ile kendisi çizer:
 
 - Saniyede ~60 kez o anki konuma göre aktif satır bulunur (ikili arama).
@@ -156,7 +178,7 @@ Zamanlamalı sözler LRC biçimindedir (`[00:29.52] Gözyaşım kurak, bak bu so
 - Pencerenin üst ve alt kenarına yaklaşan satırlar yavaşça saydamlaşır.
 - Müzik aralarında üç nokta, aranın ne kadarı geçtiğine göre sırayla dolar.
 
-### 4. Tam ekranda üstte kalma
+### 5. Tam ekranda üstte kalma
 - Pencere `WindowStaysOnTopHint` ile açılır ve ayrıca her 0.8 saniyede Win32 `SetWindowPos(HWND_TOPMOST)` ile tekrar en üste alınır; tam ekran uygulamalar kendini öne çekse bile sözler üstte kalır.
 - `WindowDoesNotAcceptFocus` sayesinde pencere tıklanınca odak çalmaz; tam ekran oyun ya da video küçülmez.
 - **Kenarlıksız tam ekran** özelliği, oyun penceresinin başlık çubuğunu ve kenarlarını (`WS_CAPTION`, `WS_THICKFRAME`) kaldırıp pencereyi monitör boyutuna getirir. Eski stil ve konum saklanır, geri alınınca aynen geri yüklenir.
@@ -178,7 +200,7 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 | Konum | İçerik |
 |---|---|
 | `%LOCALAPPDATA%\SpotifySozler\cache\` | İndirilen sözlerin önbelleği |
-| Kayıt Defteri: `HKCU\Software\ClaudeTools\SpotifySozler` | Pencere konumu ve ayarlar |
+| Kayıt Defteri: `HKCU\Software\ClaudeTools\SpotifySozler` | Pencere konumu, ayarlar ve şarkılara özel senkron ayarları |
 | Kayıt Defteri: `HKCU\...\CurrentVersion\Run` | Sadece "Windows açılışında başlat" açıksa |
 
 ---
@@ -187,6 +209,7 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 
 - Spotify hesabına erişmez, giriş ya da anahtar istemez.
 - İnternete sadece **şarkı adı, sanatçı, albüm ve süre** gönderilir (lrclib.net'e, sözleri bulmak için).
+- Otomatik senkron için bilgisayarın sesi dinlenir ama **kaydedilmez ve hiçbir yere gönderilmez**; mikrofon kullanılmaz. İstemezsen menüden kapatabilirsin.
 - Önbellek ve ayarlar yalnızca senin bilgisayarında durur.
 
 ---
@@ -197,7 +220,8 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 |---|---|
 | "Spotify'da bir şarkı çal" yazıyor | Spotify **masaüstü uygulamasının** açık olduğundan ve bir şarkı çaldığından emin ol. Web sürümü desteklenmez. |
 | "Bu şarkı için söz bulunamadı" | Şarkı LRCLIB'de yok. Menüden **"Bu şarkının sözlerini yeniden ara"** dene. |
-| Sözler şarkının önünde / gerisinde | Menü → **Senkron ayarı** ile düzelt. |
+| Sözler şarkının önünde / gerisinde | Otomatik senkron açıksa şarkının ilk 1 dakikasında kendiliğinden düzelir. Başlıkta "⚠ farklı sürüm" yazıyorsa menüden **Başka söz sürümü dene**. Yine olmazsa menü → **Bu şarkının senkronu**. |
+| Otomatik senkron hep "henüz emin değil" diyor | Şarkıda vokal ortada değil, çok az vokal var ya da oyun/Discord sesi çok baskın. Bu durumda uygulama bilerek dokunmaz; elle ayarla. |
 | Oyunda sözler görünmüyor | Oyun özel tam ekranda. Oyun öndeyken `Ctrl+Alt+F`'ye bas ya da oyunun ayarlarından **Kenarlıksız** modu seç. |
 | `Ctrl+Alt+F` çalışmıyor | Kısayol başka bir program tarafından kullanılıyor olabilir (başlangıçta bildirim çıkar). Menüdeki **Minecraft'ı kenarlıksız tam ekran yap** seçeneğini kullan. |
 | Pencere kilitli, tıklanmıyor | Saatin yanındaki yeşil simgeye sağ tıkla → **Kilitle**'nin işaretini kaldır. |

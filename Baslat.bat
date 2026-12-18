@@ -1,6 +1,6 @@
 @echo off
 rem Spotify Şarkı Sözleri penceresini konsolsuz başlatır.
-rem İlk çalıştırmada gerekli Python paketlerini kurar.
+rem Gerekli Python paketlerinden biri eksikse önce onları kurar.
 cd /d "%~dp0"
-python -m pip show winrt-Windows.Media.Control >nul 2>&1 || python -m pip install --quiet -r requirements.txt
+python -c "import PySide6, requests, numpy, soundcard, winrt.windows.media.control" >nul 2>&1 || python -m pip install --quiet -r requirements.txt
 start "" pythonw "%~dp0sozler.py"

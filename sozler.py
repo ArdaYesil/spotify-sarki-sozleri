@@ -115,47 +115,97 @@ def first_artist(a):
     return re.split(r",|&| feat\.? | ft\.? | x ", a, flags=re.I)[0].strip()
 
 
-def _result(d):
-    if d.get("instrumental"):
-        return {"instrumental": True}
+MATCH_TOL = 2.0   # sn: söz kaydının süresi Spotify'dakinden bundan fazla farklıysa "farklı sürüm"
+WRONG_SONG = 20.0  # sn: bundan fazla fark varsa büyük ihtimalle başka şarkı, aday olarak alınmaz
+
+
+def _candidate(d):
+    """LRCLIB kaydını aday sözlere çevirir."""
+    c = {"id": d.get("id"), "dur": d.get("duration"), "name": d.get("trackName") or "",
+         "album": d.get("albumName") or ""}
     if d.get("syncedLyrics"):
-        return {"synced": parse_lrc(d["syncedLyrics"])}
-    if d.get("plainLyrics"):
-        return {"plain": [l.strip() for l in d["plainLyrics"].splitlines()]}
-    return None
+        c["synced"] = parse_lrc(d["syncedLyrics"])
+    elif d.get("plainLyrics"):
+        c["plain"] = [l.strip() for l in d["plainLyrics"].splitlines()]
+    elif d.get("instrumental"):
+        c["instrumental"] = True
+    else:
+        return None
+    return c
+
+
+def dur_diff(c, duration):
+    if not duration or not c.get("dur"):
+        return None
+    return abs(c["dur"] - duration)
+
+
+def _norm(s):
+    return re.sub(r"\W+", " ", (s or "").casefold()).strip()
+
+
+def rank_candidates(cands, duration, title=""):
+    """Önce süresi tutanlar, sonra zamanlamalı olanlar, sonra adı birebir aynı olanlar,
+    sonra süre farkı en az olanlar."""
+    def key(c):
+        d = dur_diff(c, duration)
+        ok = d is None or d <= MATCH_TOL
+        kind = 0 if c.get("synced") else (1 if c.get("instrumental") else 2)
+        same_name = 0 if _norm(c.get("name")) == _norm(title) else 1
+        return (0 if ok else 1, kind, same_name, d if d is not None else MATCH_TOL)
+    kept = [c for c in cands if (dur_diff(c, duration) or 0) <= WRONG_SONG] or cands
+    return sorted(kept, key=key)
 
 
 def lookup_lyrics(title, artist, album, duration):
+    """Bütün aday söz kayıtlarını toplar ve süreye göre sıralar."""
     base = "https://lrclib.net/api"
     dur = int(round(duration)) if duration else None
-    attempts = []
+    found, seen = [], set()
+
+    def add(d):
+        c = _candidate(d)
+        if c and c["id"] not in seen:
+            seen.add(c["id"])
+            found.append(c)
+
+    def good():
+        return any(c.get("synced") and (dur_diff(c, duration) or 0) <= MATCH_TOL for c in found)
+
     if dur:
-        attempts.append({"track_name": title, "artist_name": artist, "album_name": album, "duration": dur})
-        attempts.append({"track_name": title, "artist_name": artist, "duration": dur})
-    for params in attempts:
-        r = requests.get(base + "/get", params=params, headers=UA, timeout=10)
-        if r.status_code == 200:
-            res = _result(r.json())
-            if res:
-                return res
-    searches = [{"track_name": clean_title(title), "artist_name": first_artist(artist)},
-                {"q": f"{first_artist(artist)} {clean_title(title)}"}]
-    for params in searches:
+        for params in ({"track_name": title, "artist_name": artist, "album_name": album, "duration": dur},
+                       {"track_name": title, "artist_name": artist, "duration": dur}):
+            r = requests.get(base + "/get", params=params, headers=UA, timeout=10)
+            if r.status_code == 200:
+                add(r.json())
+                break
+    for params in ({"track_name": clean_title(title), "artist_name": first_artist(artist)},
+                   {"q": f"{first_artist(artist)} {clean_title(title)}"}):
+        if good() and len(found) >= 3:
+            break
         r = requests.get(base + "/search", params=params, headers=UA, timeout=10)
-        if r.status_code != 200:
-            continue
-        items = r.json() or []
-        if dur:
-            items = [i for i in items if not i.get("duration") or abs(i["duration"] - dur) <= 6] or items
-            items.sort(key=lambda i: abs((i.get("duration") or dur) - dur))
-        for i in items:
-            if i.get("syncedLyrics"):
-                return _result(i)
-        for i in items:
-            res = _result(i)
-            if res:
-                return res
-    return {"none": True}
+        if r.status_code == 200:
+            for d in r.json() or []:
+                add(d)
+    if not found:
+        return {"none": True}
+    return {"candidates": rank_candidates(found, duration, title)[:12], "choice": 0}
+
+
+def key_hash(key):
+    return hashlib.md5(key.encode("utf-8")).hexdigest()
+
+
+def cache_path(key):
+    return os.path.join(CACHE_DIR, key_hash(key) + "_v2.json")
+
+
+def save_cache(key, res):
+    try:
+        with open(cache_path(key), "w", encoding="utf-8") as f:
+            json.dump(res, f, ensure_ascii=False)
+    except Exception:
+        pass
 
 
 class LyricsFetcher(QObject):
@@ -165,7 +215,7 @@ class LyricsFetcher(QObject):
         threading.Thread(target=self._run, args=(key, title, artist, album, duration), daemon=True).start()
 
     def _run(self, key, title, artist, album, duration):
-        path = os.path.join(CACHE_DIR, hashlib.md5(key.encode("utf-8")).hexdigest() + ".json")
+        path = cache_path(key)
         try:
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
@@ -175,11 +225,211 @@ class LyricsFetcher(QObject):
             pass
         try:
             res = lookup_lyrics(title, artist, album, duration)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(res, f, ensure_ascii=False)
+            save_cache(key, res)
         except Exception:
             res = {"error": True}
         self.done.emit(key, res)
+
+
+# --------------------------------------------------------------------------- Otomatik senkron
+# Bilgisayarın sesi (loopback) dinlenir. Vokaller çoğu şarkıda ortaya (iki kanala eşit) yerleştirilir,
+# enstrümanlar sağa-sola yayılır. Orta (L+R) ile yan (L-R) kanalın farkından 250–3500 Hz bandında
+# "vokal var mı" sinyali çıkarılır ve sözlerin "satır söyleniyor" zamanlarıyla karşılaştırılır.
+# En iyi örtüşen kaydırma, şarkının senkron ayarı olarak kaydedilir.
+SR = 16000
+HOP = 320            # 0.02 sn (testlerde 0.05 sn'den belirgin şekilde daha isabetli)
+WIN = 1024
+FEAT_HOP = HOP / SR
+
+
+class FeatureExtractor:
+    """Her 0.05 sn'lik stereo ses parçası için "ortada vokal var mı" değeri üretir.
+    Orta (L+R) kanalın, yan (L-R) kanala göre ne kadar baskın olduğu yumuşak bir maskeyle ölçülür;
+    böylece iki kanala eşit dağılan vokaller öne çıkar, sağa-sola yayılan enstrümanlar bastırılır."""
+
+    def __init__(self):
+        import numpy as np
+        self.np = np
+        self.win = np.hanning(WIN)
+        f = np.fft.rfftfreq(WIN, 1 / SR)
+        self.band = (f >= 200) & (f <= 4000)
+        self.tail = np.zeros((WIN - HOP, 2), dtype=np.float32)
+
+    def push(self, chunk):
+        np = self.np
+        x = np.vstack([self.tail, chunk])[-WIN:]
+        self.tail = x[-(WIN - HOP):]
+        L = np.fft.rfft(x[:, 0] * self.win)[self.band]
+        R = np.fft.rfft(x[:, 1] * self.win)[self.band]
+        mid, side = np.abs(L + R), np.abs(L - R)
+        centre = mid * (mid / (mid + side + 1e-9)) ** 4
+        return float(np.log(np.sum(centre ** 2) + 1e-9))
+
+
+def _smooth(np, x, sec):
+    k = max(1, int(sec / FEAT_HOP))
+    return np.convolve(x, np.ones(k) / k, mode="same")
+
+
+def _z(np, x):
+    return (x - x.mean()) / (x.std() + 1e-9)
+
+
+def estimate_offset(pos, feat, times, lines, max_lag=8.0):
+    """Ses sinyalini sözlerle iki yoldan karşılaştırır ve en iyi kaydırmayı bulur:
+      1) satır söylenirken vokal sinyali yüksek mi (etkinlik)
+      2) satır başlarında vokal sinyali yükseliyor mu (başlangıç)
+    Dönüş: (kaydırma sn, skor, ayrım). Skor, en iyi kaydırmanın diğerlerinden kaç standart sapma
+    yukarıda olduğu; ayrım, en iyi tepe ile ondan uzak ikinci tepe arasındaki fark."""
+    import numpy as np
+    f = np.asarray(feat, dtype=float)
+    p = np.asarray(pos, dtype=float)
+    t = np.asarray(times, dtype=float)
+    sung = np.array([bool(l.strip()) and l != GAP for l in lines])
+    nxt = np.append(t[1:], t[-1] + 6)
+    lens = np.array([len(l) if s else 0 for l, s in zip(lines, sung)])
+    end = t + np.minimum(nxt - t - 0.1, 1.0 + 0.09 * lens)
+    starts = t[sung]
+
+    sm = _smooth(np, f, 0.1)
+    g_act = _z(np, sm - _smooth(np, sm, 6))
+    nov = np.maximum(np.diff(sm, prepend=sm[0]), 0)
+    g_on = _z(np, nov - _smooth(np, nov, 3))
+
+    lags = np.arange(-max_lag, max_lag + 1e-6, 0.05)
+    c_act = np.zeros(len(lags))
+    c_on = np.zeros(len(lags))
+    for i, lag in enumerate(lags):
+        q = p + lag
+        k = np.searchsorted(t, q, side="right") - 1
+        ok = k >= 0
+        kk = np.where(ok, k, 0)
+        act = (ok & sung[kk] & (q < end[kk])).astype(float)
+        if act.std() > 1e-6:
+            c_act[i] = np.mean(g_act * _z(np, act))
+        j = np.clip(np.searchsorted(starts, q), 1, max(1, len(starts) - 1))
+        if len(starts) >= 2:
+            dist = np.minimum(np.abs(q - starts[j - 1]), np.abs(q - starts[j]))
+            on = np.exp(-0.5 * (dist / 0.12) ** 2)
+            if on.std() > 1e-6:
+                c_on[i] = np.mean(g_on * _z(np, on))
+    comb = (_z(np, c_act) + _z(np, c_on)) / 2
+    b = int(np.argmax(comb))
+    far = np.abs(lags - lags[b]) > 0.8
+    second = comb[far].max() if far.any() else 0.0
+    return float(lags[b]), float(comb[b]), float(comb[b] - second)
+
+
+class AutoSync(QObject):
+    """Arka planda sesi dinleyip şarkının senkron kaydırmasını bulur."""
+    found = Signal(str, float)
+    status = Signal(str)
+
+    MIN_SEC = 35      # tahmin için gereken en az dinleme süresi
+    KEEP_SEC = 120    # en fazla ne kadar geriye bakılır
+    EVERY = 5         # kaç saniyede bir tahmin yapılır
+    MIN_MARGIN = 0.5  # en iyi kaydırma, uzaktaki ikinci adaydan en az bu kadar iyi olmalı
+    AGREE = 0.3       # iki tahmin bu kadar yakınsa "tutuyor" sayılır (sn)
+    APART = 10        # birbirini tutması gereken tahminler arasında en az bu kadar yeni ses olmalı (sn)
+
+    def __init__(self, overlay):
+        super().__init__()
+        self.ov = overlay
+        self.lock = threading.Lock()
+        self.available = True
+        self.state = "bekliyor"
+        self._alive = True
+        self.reset()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def reset(self):
+        with getattr(self, "lock", threading.Lock()):
+            self.pos, self.feat = [], []
+            self.estimates = []
+            self.heard = 0.0
+            self.done = False
+            self.next_est = 0.0
+
+    def stop(self):
+        self._alive = False
+
+    def _wanted(self):
+        ov = self.ov
+        return (ov.autosync_on and ov.clk_playing and not self.done and ov.lines and not ov.estimated
+                and ov.offset_src != "manual" and ov.track_key is not None)
+
+    def _run(self):
+        try:
+            import numpy as np
+            import soundcard as sc
+            import warnings
+            warnings.filterwarnings("ignore", module="soundcard")
+        except Exception:
+            self.available = False
+            self.state = "kapalı (numpy/soundcard kurulu değil)"
+            return
+        while self._alive:
+            if not self._wanted():
+                if not self.done:
+                    self.state = "bekliyor"
+                time.sleep(0.5)
+                continue
+            try:
+                mic = sc.get_microphone(id=str(sc.default_speaker().name), include_loopback=True)
+                with mic.recorder(samplerate=SR, channels=2, blocksize=HOP) as rec:
+                    fx = FeatureExtractor()
+                    key = self.ov.track_key
+                    self.state = "dinleniyor"
+                    while self._alive and self._wanted() and self.ov.track_key == key:
+                        chunk = rec.record(numframes=HOP)
+                        p_end = self.ov.now_pos()
+                        if chunk.ndim == 1 or chunk.shape[1] < 2:
+                            chunk = np.repeat(chunk.reshape(-1, 1), 2, axis=1)
+                        self._add(key, p_end - WIN / SR / 2, fx.push(chunk[:, :2]))
+            except Exception:
+                self.state = "ses aygıtı okunamadı"
+                time.sleep(3)
+
+    def _add(self, key, p, value):
+        with self.lock:
+            if self.pos and abs(p - (self.pos[-1] + FEAT_HOP)) > 0.6:
+                self.pos, self.feat = [], []  # ileri/geri sarıldı
+            self.pos.append(p)
+            self.feat.append(value)
+            self.heard = getattr(self, "heard", 0.0) + FEAT_HOP
+            keep = int(self.KEEP_SEC / FEAT_HOP)
+            if len(self.pos) > keep:
+                del self.pos[:-keep], self.feat[:-keep]
+            n = len(self.pos)
+            ready = n * FEAT_HOP >= self.MIN_SEC and time.monotonic() >= self.next_est
+            if ready:
+                self.next_est = time.monotonic() + self.EVERY
+                pos, feat, heard = list(self.pos), list(self.feat), self.heard
+        if ready:
+            self._estimate(key, pos, feat, heard)
+
+    def _estimate(self, key, pos, feat, heard):
+        times, lines = list(self.ov.times), list(self.ov.lines)
+        if not times:
+            return
+        lag, score, margin = estimate_offset(pos, feat, times, lines)
+        self.last = (lag, score, margin)
+        if margin < self.MIN_MARGIN:
+            self.state = "dinleniyor (henüz emin değil)"
+            return
+        self.estimates.append((heard, lag))
+        # en az APART sn arayla yapılmış ve birbirini tutan iki tahmin gerekir;
+        # nakarat tekrarlarından kaynaklanan tek seferlik yanlış eşleşmeler böyle elenir
+        agreeing = [l for h, l in self.estimates if abs(l - lag) <= self.AGREE]
+        spread = [h for h, l in self.estimates if abs(l - lag) <= self.AGREE]
+        if len(agreeing) >= 2 and max(spread) - min(spread) >= self.APART:
+            import statistics
+            value = round(statistics.median(agreeing), 2)
+            self.state = f"oturdu ({value:+.2f} sn)"
+            if key == self.ov.track_key:
+                self.found.emit(key, value)
+            if len(agreeing) >= 3:
+                self.done = True  # kesinleşti; işlemciyi yormamak için bu şarkıda dinlemeyi bırak
 
 
 # --------------------------------------------------------------------------- Yardımcılar
@@ -427,7 +677,15 @@ class LyricsOverlay(QWidget):
         self.bg_opacity = float(self.cfg.value("bg_opacity", 0.78))
         self.align_center = self.cfg.value("align_center", "false") == "true"
         self.show_header = self.cfg.value("show_header", "true") == "true"
-        self.offset = float(self.cfg.value("offset", 0.0))
+        self.cfg.remove("offset")  # eski sürümün tüm şarkılar için ortak ayarı
+        self.autosync_on = self.cfg.value("autosync", "true") == "true"
+        # senkron ayarı şarkıya (ve seçilen söz sürümüne) özeldir
+        self.offset = 0.0          # hedef değer (sn)
+        self.offset_shown = 0.0    # ekranda kullanılan, hedefe yumuşakça yaklaşan değer
+        self.offset_src = ""       # "", "manual" ya da "auto"
+        self.res = None            # bulunan aday sözler
+        self.cand = None           # seçili aday
+        self.version_warn = False
         self.locked = self.cfg.value("locked", "false") == "true"
         geo = self.cfg.value("geometry")
         if geo:
@@ -461,6 +719,8 @@ class LyricsOverlay(QWidget):
 
         self.fetcher = LyricsFetcher()
         self.fetcher.done.connect(self.on_lyrics)
+        self.syncer = AutoSync(self)
+        self.syncer.found.connect(self.on_autosync)
         self.watcher = MediaWatcher()
         self.watcher.state.connect(self.on_state)
         self.watcher.start()
@@ -509,6 +769,11 @@ class LyricsOverlay(QWidget):
             self.title, self.artist = st["title"], st["artist"]
             self.set_clock(st["est"], st["playing"])
             self.set_lines([], [])
+            self.res = self.cand = None
+            self.offset = self.offset_shown = 0.0
+            self.offset_src = ""
+            self.version_warn = False
+            self.syncer.reset()
             if not st["artist"] or not st["title"]:
                 self.message = "Reklam / bilinmeyen parça"
             else:
@@ -528,8 +793,26 @@ class LyricsOverlay(QWidget):
     def on_lyrics(self, key, res):
         if key != self.track_key:
             return
-        if res.get("synced"):
-            data = [(t, x) for t, x in res["synced"]]
+        if res.get("error"):
+            self.message = "Sözlere ulaşılamadı (internet?) – tekrar denenecek"
+            QTimer.singleShot(15000, lambda k=key: self.retry(k))
+            return
+        if not res.get("candidates"):
+            self.message = "Bu şarkı için söz bulunamadı"
+            return
+        self.res = res
+        self.apply_candidate()
+
+    def apply_candidate(self):
+        """Seçili söz sürümünü ekrana koyar ve o sürüm için kayıtlı senkron ayarını yükler."""
+        cands = self.res["candidates"]
+        c = cands[self.res.get("choice", 0) % len(cands)]
+        self.cand = c
+        d = dur_diff(c, self.duration)
+        self.version_warn = d is not None and d > MATCH_TOL
+        self.load_offset()
+        if c.get("synced"):
+            data = [(t, x) for t, x in c["synced"]]
             lines, times = [], []
             if data and data[0][0] > 4:
                 lines.append(GAP)
@@ -539,8 +822,8 @@ class LyricsOverlay(QWidget):
                 times.append(t)
             self.estimated = False
             self.set_lines(lines, times)
-        elif res.get("plain"):
-            src = [l for l in res["plain"]]
+        elif c.get("plain"):
+            src = list(c["plain"])
             while src and not src[-1]:
                 src.pop()
             dur = self.duration or 200
@@ -548,19 +831,61 @@ class LyricsOverlay(QWidget):
             n = max(1, len(src))
             self.estimated = True
             self.set_lines([l if l else GAP for l in src], [a + (b - a) * i / n for i in range(len(src))])
-        elif res.get("instrumental"):
-            self.message = "♪  Enstrümantal  ♪"
-        elif res.get("error"):
-            self.message = "Sözlere ulaşılamadı (internet?) – tekrar denenecek"
-            QTimer.singleShot(15000, lambda k=key: self.retry(k))
         else:
-            self.message = "Bu şarkı için söz bulunamadı"
+            self.set_lines([], [])
+            self.message = "♪  Enstrümantal  ♪"
+        self.syncer.reset()
+        if self.offset_src == "auto":
+            self.syncer.done = True  # bu şarkı daha önce otomatik senkronlandı, tekrar dinlemeye gerek yok
+
+    def on_autosync(self, key, value):
+        if key == self.track_key and self.offset_src != "manual":
+            self.set_offset(value, "auto")
+
+    def set_autosync(self, on):
+        self.autosync_on = on
+        self.save("autosync", "true" if on else "false")
+
+    def cycle_version(self):
+        if not self.res or len(self.res["candidates"]) < 2:
+            return
+        self.res["choice"] = (self.res.get("choice", 0) + 1) % len(self.res["candidates"])
+        save_cache(self.track_key, self.res)
+        self.apply_candidate()
+
+    # ---------------------------------------------------------------- şarkıya özel senkron
+    def offset_key(self):
+        cid = self.cand.get("id") if self.cand else None
+        return "offsets/" + key_hash(f"{self.track_key}|{cid}")
+
+    def load_offset(self):
+        raw = str(self.cfg.value(self.offset_key(), "") or "")
+        src, _, val = raw.partition(":")
+        try:
+            self.offset, self.offset_src = float(val), src
+        except ValueError:
+            self.offset, self.offset_src = 0.0, ""
+        self.offset_shown = self.offset
+
+    def set_offset(self, v, src="manual"):
+        """Bu şarkının senkron ayarını değiştirir. Elle yapılan ayar otomatik senkronu bu şarkı için kapatır;
+        sıfırlamak otomatik senkrona yeniden izin verir."""
+        if not self.track_key:
+            return
+        v = round(max(-15.0, min(15.0, v)), 2)
+        self.offset = v
+        if src == "manual" and v == 0:
+            self.offset_src = ""
+            self.cfg.remove(self.offset_key())
+            self.syncer.reset()
+        else:
+            self.offset_src = src
+            self.cfg.setValue(self.offset_key(), f"{src}:{v}")
 
     def retry(self, key):
         if key == self.track_key and not self.lines:
-            path = os.path.join(CACHE_DIR, hashlib.md5(key.encode("utf-8")).hexdigest() + ".json")
-            if os.path.exists(path):
-                os.remove(path)
+            if os.path.exists(cache_path(key)):
+                os.remove(cache_path(key))
             t, a = key.split("\x1f")
             self.fetcher.fetch(key, t, a, "", self.duration)
 
@@ -604,8 +929,9 @@ class LyricsOverlay(QWidget):
         self.last_tick = now
         if self.layout_dirty:
             self.relayout()
+        self.offset_shown += (self.offset - self.offset_shown) * (1 - math.exp(-dt * 4))
         if self.lines:
-            t = self.now_pos() + self.offset
+            t = self.now_pos() + self.offset_shown
             self.idx = bisect.bisect_right(self.times, t) - 1
             target = self.centers[max(self.idx, 0)]
             k = 1 - math.exp(-dt * 8.5)
@@ -654,7 +980,11 @@ class LyricsOverlay(QWidget):
             p.setFont(hf)
             fm = QFontMetricsF(hf)
             icon = "▶" if self.clk_playing else "❚❚"
-            txt = f"{icon}  {self.title}  •  {self.artist}" + ("   (zamanlama tahmini)" if self.estimated and self.lines else "")
+            txt = f"{icon}  {self.title}  •  {self.artist}"
+            if self.estimated and self.lines:
+                txt += "   (zamanlama tahmini)"
+            elif self.version_warn and self.lines and self.offset_src != "auto":
+                txt += "   ⚠ farklı sürüm, kayabilir"
             txt = fm.elidedText(txt, Qt.ElideRight, W - 2 * self.PAD)
             c = rgba(th["active"])
             c.setAlphaF(0.6)
@@ -681,7 +1011,7 @@ class LyricsOverlay(QWidget):
         c_act, c_past, c_fut = rgba(th["active"]), rgba(th["past"]), rgba(th["future"])
         shadow_strength = 0.75 if transparent else 0.25
         flags = self.text_flags()
-        now_t = self.now_pos() + self.offset
+        now_t = self.now_pos() + self.offset_shown
 
         for i, ln in enumerate(self.lines):
             h = self.heights[i]
@@ -808,10 +1138,6 @@ class LyricsOverlay(QWidget):
         self.bg_opacity = max(0.0, min(1.0, v))
         self.save("bg_opacity", self.bg_opacity)
 
-    def set_offset(self, v):
-        self.offset = round(v, 2)
-        self.save("offset", self.offset)
-
     def apply_lock(self, on, save=True):
         self.locked = on
         if save:
@@ -896,10 +1222,27 @@ class LyricsOverlay(QWidget):
         hd.toggled.connect(lambda on: (setattr(self, "show_header", on),
                                        self.save("show_header", "true" if on else "false")))
 
-        sm = m.addMenu(f"Senkron ayarı ({self.offset:+.1f} sn)")
+        m.addSeparator()
+        how = {"auto": "otomatik", "manual": "elle"}.get(self.offset_src, "ayar yok")
+        sm = m.addMenu(f"Bu şarkının senkronu ({self.offset:+.1f} sn, {how})")
+        sm.setEnabled(bool(self.track_key and self.lines))
         sm.addAction("Sözler geride kalıyor → 0.3 sn öne al", lambda: self.set_offset(self.offset + 0.3))
         sm.addAction("Sözler önde gidiyor → 0.3 sn geri al", lambda: self.set_offset(self.offset - 0.3))
-        sm.addAction("Sıfırla", lambda: self.set_offset(0.0))
+        sm.addAction("Sıfırla (otomatik senkron yeniden denesin)", lambda: self.set_offset(0.0))
+        asy = m.addAction("Otomatik senkron (sesi dinleyerek)")
+        asy.setCheckable(True)
+        asy.setChecked(self.autosync_on)
+        asy.toggled.connect(self.set_autosync)
+        if self.autosync_on:
+            st = "elle ayarlandı" if self.offset_src == "manual" else self.syncer.state
+            if self.offset_src == "auto" and self.syncer.done:
+                st = f"oturdu ({self.offset:+.1f} sn)"
+            m.addAction(f"      durum: {st}").setEnabled(False)
+        n = len(self.res["candidates"]) if self.res else 0
+        i = (self.res.get("choice", 0) % n + 1) if n else 0
+        va = m.addAction(f"Başka söz sürümü dene ({i}/{n})" if n else "Başka söz sürümü dene")
+        va.setEnabled(n > 1)
+        va.triggered.connect(self.cycle_version)
 
         m.addSeparator()
         m.addAction("Minecraft'ı kenarlıksız tam ekran yap / geri al", self.borderless_minecraft)
@@ -916,9 +1259,9 @@ class LyricsOverlay(QWidget):
 
     def refetch(self):
         if self.track_key:
-            path = os.path.join(CACHE_DIR, hashlib.md5(self.track_key.encode("utf-8")).hexdigest() + ".json")
-            if os.path.exists(path):
-                os.remove(path)
+            if os.path.exists(cache_path(self.track_key)):
+                os.remove(cache_path(self.track_key))
+            self.res = self.cand = None
             self.set_lines([], [])
             self.message = "Sözler yükleniyor…"
             self.fetcher.fetch(self.track_key, self.title, self.artist, "", self.duration)
@@ -927,6 +1270,7 @@ class LyricsOverlay(QWidget):
         self.save_geometry()
         self.watcher.requestInterruption()
         self.watcher.wait(1500)
+        self.syncer.stop()
         self.hotkey.stop()
         for hwnd in list(_borderless_saved):
             toggle_borderless(hwnd)  # çıkarken oyun pencerelerini eski haline getir
