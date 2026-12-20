@@ -2,7 +2,7 @@
 
 Spotify'da dinlediğin şarkının sözlerini, Spotify'ın **"Sözler"** bölümündeki gibi **hareketli ve şarkıyla senkron** şekilde ekranın istediğin yerinde gösteren küçük bir Windows uygulaması.
 
-O an söylenen satır büyük ve parlak, söylenmiş satırlar üstte soluk, sıradaki satırlar altta daha soluk görünür; satır değiştikçe metin yumuşakça yukarı kayar. Pencere her zaman üstte kalır, **tam ekran video, tarayıcı ve oyunların üstünde de** görünür (Minecraft dahil).
+O an söylenen satır büyük ve parlak, söylenmiş satırlar üstte soluk, sıradaki satırlar altta daha soluk görünür; satır değiştikçe metin yumuşakça yukarı kayar. Pencere her zaman üstte kalır, **tam ekran video, tarayıcı ve oyunların üstünde de** görünür.
 
 > Spotify hesabı, API anahtarı ya da giriş gerekmez.
 
@@ -16,7 +16,7 @@ O an söylenen satır büyük ve parlak, söylenmiş satırlar üstte soluk, sı
 - **İstediğin yere taşı, boyutlandır:** Sürükle-bırak, sağ alt köşeden boyutlandırma.
 - **Temalar:** Koyu, Spotify Yeşili, Gece Mavisi, Mor, Kırmızı, Şeffaf (sadece yazı).
 - **Tam ekranda görünür:** Pencere sürekli en üstte tutulur ve odak çalmaz; oyunun içinde tıklarsan oyun küçülmez.
-- **Oyunlar için kenarlıksız tam ekran:** `Ctrl+Alt+F` ile öndeki oyunu (ör. Minecraft) kenarlıksız tam ekrana çevirir, böylece sözler oyunun üstünde kalır.
+- **Tam ekran oyunları otomatik algılar:** Sözleri gizleyen "özel tam ekran" modunu fark eder; Minecraft gibi güvenle çevrilebilen oyunları kendiliğinden kenarlıksız tam ekrana alır, hile korumalı oyunlara (Valorant, CS2…) hiç dokunmaz. Elle de `Ctrl+Alt+F` ile yapılabilir.
 - **Kilitleme:** Tıklamalar pencereden geçip arkadaki uygulamaya gider.
 - **Otomatik senkron:** Uygulama şarkıyı dinleyip sözleri kendisi oturtur; ileri-geri ayar yapmana gerek kalmaz.
 - **Doğru söz sürümü:** Süresi Spotify'daki şarkıyla tutan söz kaydı seçilir; tutmazsa uyarır ve başka sürüme tek tıkla geçilir.
@@ -109,24 +109,29 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 - **Bu şarkının senkronu:** Sözler hâlâ önde/geride kalıyorsa 0.3 sn'lik adımlarla elle düzeltir. Elle ayar o şarkı için otomatik senkronu kapatır; **Sıfırla** dersen otomatik senkron yeniden dener.
 - **Otomatik senkron (sesi dinleyerek):** Açık/kapalı. Altındaki *durum* satırı ne yaptığını gösterir: *dinleniyor*, *henüz emin değil*, *oturdu (+0.2 sn)*.
 - **Başka söz sürümü dene (1/5):** Bulunan söz kayıtları arasında geçiş yapar; seçimin hatırlanır.
-- **Minecraft'ı kenarlıksız tam ekran yap / geri al**
+- **Tam ekran oyunlar:** otomatik algılamayı açıp kapatma ve en son kullanılan pencereyi kenarlıksız tam ekran yapma / geri alma.
 - **Ekranın ortasına getir:** Pencere ekran dışında kaldıysa kurtarır.
 - **Bu şarkının sözlerini yeniden ara**
 - **Windows açılışında başlat**
 - **Çıkış**
 
-### 🟩 Oyunlarda (Minecraft) tam ekran
+### 🎮 Tam ekran oyunlar
 
-Bazı oyunların kendi tam ekran modu (Minecraft'ta **F11**) "özel tam ekran"dır ve Windows bu modda **hiçbir pencerenin oyunun üstünde görünmesine izin vermez**. Çözüm, oyunu kenarlıksız tam ekrana almak — görüntü yine tam ekran olur ama sözler üstte kalır:
+Video, tarayıcı ve "kenarlıksız / pencereli tam ekran" modundaki oyunlarda sözler zaten üstte görünür. Ama bazı oyunların **özel (exclusive) tam ekran** modunda Windows **hiçbir pencerenin oyunun üstünde görünmesine izin vermez**. Çözüm, oyunu kenarlıksız tam ekrana almaktır: görüntü yine tam ekran olur ama sözler üstte kalır.
 
-1. Oyunu aç.
-2. Oyun öndeyken **`Ctrl` + `Alt` + `F`**'ye bas.
-   - Oyun F11 tam ekranındaysa uygulama önce F11'e kendisi basıp pencere moduna alır, sonra kenarlıksız tam ekrana çevirir.
-3. Eski haline döndürmek için tekrar **`Ctrl` + `Alt` + `F`**.
+**Otomatik algılama** (menü → *Tam ekran oyunlar* → *Otomatik algıla ve sözleri görünür yap*, varsayılan olarak açık): uygulama öndeki pencereyi 1.5 sn'de bir kontrol eder. Pencere ekranı kaplıyor ve özel tam ekrandaysa:
 
-Oyunda tekrar F11'e basarsan oyun kendi tam ekranına döner ve sözler kaybolur; yeniden `Ctrl` + `Alt` + `F`'ye basman yeterli. Uygulamadan çıkınca kenarlıksız yapılan pencereler otomatik olarak eski haline döner.
+| Oyun | Ne yapılır |
+|---|---|
+| **Minecraft (Java)** ve istemcileri (SonOyuncu, Lunar, Badlion…) | Kendiliğinden F11'e basıp pencere moduna alır, sonra kenarlıksız tam ekrana çevirir. Bir bildirimle haber verir. |
+| **Hile korumalı oyunlar** (Valorant, CS2, Fortnite, Apex, EasyAntiCheat / BattlEye / Vanguard kullananlar…) | **Hiç dokunmaz.** Sadece oyunun görüntü ayarından *Pencereli tam ekran / Kenarlıksız* seçmeni söyler. |
+| **Diğer oyunlar** | Kendiliğinden dokunmaz; `Ctrl+Alt+F`'yi ya da oyunun kendi *Kenarlıksız* ayarını önerir (her oyun için bir kez). |
 
-Bu kısayol Minecraft'a özel değildir; pencere modunda çalışabilen çoğu oyunda kullanılabilir. Oyunun kendi ayarlarında **"Kenarlıksız / Borderless"** seçeneği varsa onu seçmek de aynı işi görür.
+**Elle:** Oyun öndeyken **`Ctrl` + `Alt` + `F`**'ye bas. Oyun özel tam ekrandaysa önce pencere moduna alınır (Minecraft'ta F11, diğer oyunlarda Alt+Enter), sonra kenarlıksız tam ekrana çevrilir. Tekrar basınca eski haline döner. Aynı işlem menüdeki *Tam ekran oyunlar → Kenarlıksız tam ekran yap: <pencere adı>* ile de yapılabilir.
+
+Uygulamadan çıkınca kenarlıksız yapılan pencereler otomatik olarak eski haline döner.
+
+> **Hile korumalı oyunlarda** `Ctrl+Alt+F` kullanmak yerine oyunun kendi *Pencereli tam ekran* ayarını seçmen önerilir. Valorant: *Video → Görüntü Modu → Pencereli Tam Ekran*; CS2: *Video → Görüntü Modu → Tam Ekran Pencereli*.
 
 ---
 
@@ -183,6 +188,8 @@ Testlerde sözler bilerek −5 ile +7 sn arasında kaydırıldı; uygulama 60 sn
 - `WindowDoesNotAcceptFocus` sayesinde pencere tıklanınca odak çalmaz; tam ekran oyun ya da video küçülmez.
 - **Kenarlıksız tam ekran** özelliği, oyun penceresinin başlık çubuğunu ve kenarlarını (`WS_CAPTION`, `WS_THICKFRAME`) kaldırıp pencereyi monitör boyutuna getirir. Eski stil ve konum saklanır, geri alınınca aynen geri yüklenir.
 - `Ctrl+Alt+F` kısayolu Win32 `RegisterHotKey` ile kaydedilir, bu yüzden oyun öndeyken de çalışır.
+- **Özel tam ekran algılama:** Öndeki pencere monitörü tamamen kaplıyorsa ve ya başlıksız + "her zaman üstte" ise (OpenGL oyunları, ör. Minecraft) ya da Windows `SHQueryUserNotificationState` ile "özel tam ekranda Direct3D oyunu çalışıyor" diyorsa özel tam ekran sayılır.
+- **Hile koruması algılama:** Programın adı bilinen hile korumalı oyunlar listesindeyse ya da programın kendi klasöründe (ve oyunun üst klasörlerinde; `AppData`, `Program Files`, `steamapps` gibi ortak klasörlere çıkmadan) `EasyAntiCheat`, `BattlEye`, `Vanguard` gibi izler varsa oyun hile korumalı sayılır.
 
 ---
 
@@ -222,8 +229,9 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 | "Bu şarkı için söz bulunamadı" | Şarkı LRCLIB'de yok. Menüden **"Bu şarkının sözlerini yeniden ara"** dene. |
 | Sözler şarkının önünde / gerisinde | Otomatik senkron açıksa şarkının ilk 1 dakikasında kendiliğinden düzelir. Başlıkta "⚠ farklı sürüm" yazıyorsa menüden **Başka söz sürümü dene**. Yine olmazsa menü → **Bu şarkının senkronu**. |
 | Otomatik senkron hep "henüz emin değil" diyor | Şarkıda vokal ortada değil, çok az vokal var ya da oyun/Discord sesi çok baskın. Bu durumda uygulama bilerek dokunmaz; elle ayarla. |
-| Oyunda sözler görünmüyor | Oyun özel tam ekranda. Oyun öndeyken `Ctrl+Alt+F`'ye bas ya da oyunun ayarlarından **Kenarlıksız** modu seç. |
-| `Ctrl+Alt+F` çalışmıyor | Kısayol başka bir program tarafından kullanılıyor olabilir (başlangıçta bildirim çıkar). Menüdeki **Minecraft'ı kenarlıksız tam ekran yap** seçeneğini kullan. |
+| Oyunda sözler görünmüyor | Oyun özel tam ekranda. Oyunun ayarlarından **Kenarlıksız / Pencereli tam ekran** modunu seç ya da (hile korumalı değilse) oyun öndeyken `Ctrl+Alt+F`'ye bas. |
+| `Ctrl+Alt+F` çalışmıyor | Kısayol başka bir program tarafından kullanılıyor olabilir (başlangıçta bildirim çıkar). Menüdeki **Tam ekran oyunlar → Kenarlıksız tam ekran yap** seçeneğini kullan. |
+| Oyunun F11 / tam ekran ayarını bilerek kullanmak istiyorum | Menü → **Tam ekran oyunlar** → *Otomatik algıla*'nın işaretini kaldır. |
 | Pencere kilitli, tıklanmıyor | Saatin yanındaki yeşil simgeye sağ tıkla → **Kilitle**'nin işaretini kaldır. |
 | Pencere ekranda yok | Tepsideki simgeye sağ tıkla → **Ekranın ortasına getir**. |
 | `python` bulunamadı hatası | Python'u yeniden kurup *"Add python.exe to PATH"* kutusunu işaretle. |

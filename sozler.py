@@ -451,7 +451,8 @@ def smoothstep(e0, e1, x):
 
 def force_topmost(hwnd):
     # HWND_TOPMOST, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-    ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+    # Not: SetWindowPos'un tipleri tanımlı olmalı; yoksa 64 bit'te -1 bozuk gider ve çağrı sessizce başarısız olur.
+    ctypes.windll.user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
 
 # --------------------------------------------------------------------------- Kenarlıksız tam ekran
@@ -477,6 +478,11 @@ user32.IsZoomed.argtypes = [wintypes.HWND]
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.IsIconic.argtypes = [wintypes.HWND]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_uint]
+user32.SetWindowPos.restype = wintypes.BOOL
+HWND_TOPMOST = wintypes.HWND(-1 & 0xFFFFFFFFFFFFFFFF)
+HWND_NOTOPMOST = wintypes.HWND(-2 & 0xFFFFFFFFFFFFFFFF)
 
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_CAPTION, WS_THICKFRAME, WS_SYSMENU = 0x00C00000, 0x00040000, 0x00080000
@@ -498,27 +504,111 @@ def _win_text(hwnd, fn):
     return buf.value
 
 
-def find_minecraft():
-    """Minecraft penceresini bulur: Java sürümü ve tüm istemcileri (SonOyuncu, Lunar, Badlion…)
-    GLFW/LWJGL penceresi kullanır; Bedrock'un başlığı 'Minecraft'tır."""
-    named, other = [], []
-    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.IsWindow.argtypes = [wintypes.HWND]
+kernel32 = ctypes.windll.kernel32
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                ctypes.POINTER(wintypes.DWORD)]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
-    def cb(hwnd, _):
-        if user32.IsWindowVisible(hwnd):
-            cls = _win_text(hwnd, user32.GetClassNameW)
-            title = _win_text(hwnd, user32.GetWindowTextW)
-            if not title:
-                return True
-            if (cls.startswith("GLFW") or cls == "LWJGL") and "helper" not in cls.lower():
-                (named if "minecraft" in title.lower() else other).append(hwnd)
-            elif title.strip() == "Minecraft":
-                named.append(hwnd)
-        return True
+SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow"}
 
-    user32.EnumWindows(proto(cb), 0)
-    found = named + other
-    return found[0] if found else None
+# Hile korumalı oyunlara otomatik olarak hiç dokunulmaz (pencereyle oynamak ve tuş göndermek
+# hile korumasının hoşuna gitmeyebilir). Bilinen oyunlar + oyun klasöründeki hile koruması izleri.
+ANTICHEAT_EXES = {
+    "valorant-win64-shipping.exe", "valorant.exe", "league of legends.exe", "cs2.exe", "csgo.exe",
+    "fortniteclient-win64-shipping.exe", "r5apex.exe", "r5apex_dx12.exe", "rainbowsix.exe", "rainbowsix_be.exe",
+    "escapefromtarkov.exe", "tslgame.exe", "overwatch.exe", "destiny2.exe", "rustclient.exe", "dayz_x64.exe",
+    "gta5.exe", "gta5_enhanced.exe", "fivem.exe", "eldenring.exe", "bf2042.exe", "cod.exe", "cod23-cod.exe",
+    "modernwarfare.exe", "blackops6.exe", "deadbydaylight-win64-shipping.exe", "thefinals.exe",
+    "marvel-win64-shipping.exe", "warthunder.exe", "aces.exe", "pubg.exe", "halo infinite.exe",
+}
+ANTICHEAT_MARKERS = ("easyanticheat", "battleye", "beservice", "start_protected_game", "eac_launcher",
+                     "vanguard", "faceit", "xigncode", "nprotect", "gameguard")
+SHARED_FOLDERS = {"appdata", "roaming", "local", "locallow", "program files", "program files (x86)",
+                  "programdata", "common", "steamapps", "steamlibrary", "games", "epic games", "xboxgames",
+                  "windowsapps", "desktop", "downloads", "documents", "users"}
+_anticheat_cache = {}
+
+
+def window_exe(hwnd):
+    """Pencerenin ait olduğu programın tam yolu."""
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        return buf.value if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def has_anticheat(exe):
+    """Oyun hile korumalı mı? Bilinen oyun listesi + programın klasöründe ve üst klasörlerinde
+    EasyAntiCheat / BattlEye / Vanguard gibi izler aranır."""
+    if not exe:
+        return False
+    if exe in _anticheat_cache:
+        return _anticheat_cache[exe]
+    name = os.path.basename(exe).lower()
+    found = name in ANTICHEAT_EXES or "riot games" in exe.lower()
+    folder = os.path.dirname(exe)
+    home = os.path.expanduser("~").lower()
+    for _ in range(4):
+        if found or not folder:
+            break
+        # ortak klasörlere (AppData, Program Files, steamapps…) çıkılmaz: oralarda başka oyunların
+        # hile koruması klasörleri olabilir
+        if os.path.basename(folder).lower() in SHARED_FOLDERS or folder.lower() == home \
+                or os.path.dirname(folder) == folder:
+            break
+        try:
+            found = any(e.lower().startswith(ANTICHEAT_MARKERS) for e in os.listdir(folder))
+        except OSError:
+            pass
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    _anticheat_cache[exe] = found
+    return found
+
+
+def is_java_game(hwnd):
+    """Minecraft (Java) ve istemcileri (SonOyuncu, Lunar, Badlion…) GLFW/LWJGL penceresi kullanır
+    ve F11 ile tam ekrandan çıkar."""
+    cls = _win_text(hwnd, user32.GetClassNameW)
+    return (cls.startswith("GLFW") or cls == "LWJGL") and "helper" not in cls.lower()
+
+
+def monitor_rect(hwnd):
+    mi = MONITORINFO()
+    mi.cbSize = ctypes.sizeof(MONITORINFO)
+    user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(mi))
+    return mi.rcMonitor
+
+
+def covers_monitor(hwnd):
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    m = monitor_rect(hwnd)
+    return r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
+
+
+def d3d_fullscreen_running():
+    """Windows'a göre şu an özel tam ekranda çalışan bir Direct3D oyunu var mı?"""
+    state = ctypes.c_int(0)
+    try:
+        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0:
+            return state.value == 3  # QUNS_RUNNING_D3D_FULL_SCREEN
+    except Exception:
+        pass
+    return False
 
 
 def is_exclusive_fullscreen(hwnd):
@@ -534,7 +624,8 @@ def _press_key(vk):
 
 
 def _leave_exclusive_fullscreen(hwnd):
-    """Oyunu öne getirip F11'e basarak özel tam ekrandan pencere moduna geçirir."""
+    """Oyunu öne getirip özel tam ekrandan pencere moduna geçirir: Minecraft (Java) için F11,
+    diğer oyunlarda çoğu oyunun desteklediği Alt+Enter."""
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     if user32.GetForegroundWindow() != hwnd:
@@ -547,7 +638,12 @@ def _leave_exclusive_fullscreen(hwnd):
     t0 = time.time()
     while time.time() - t0 < 2 and any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x10, 0x11, 0x12, 0x5B)):
         time.sleep(0.03)
-    _press_key(0x7A)  # F11
+    if is_java_game(hwnd):
+        _press_key(0x7A)  # F11
+    else:
+        user32.keybd_event(0x12, 0, 0, 0)  # Alt+Enter
+        _press_key(0x0D)
+        user32.keybd_event(0x12, 0, 2, 0)
     for _ in range(30):
         time.sleep(0.1)
         if not is_exclusive_fullscreen(hwnd):
@@ -567,8 +663,8 @@ def toggle_borderless(hwnd):
                             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER)
         return "Pencere eski haline döndü."
     if is_exclusive_fullscreen(hwnd) and not _leave_exclusive_fullscreen(hwnd):
-        return ("Oyun özel tam ekrandan çıkarılamadı. Oyunda F11 ile pencere moduna geç, "
-                "sonra Ctrl+Alt+F'ye bas.")
+        return ("Oyun özel tam ekrandan çıkarılamadı. Oyunun görüntü ayarından pencere moduna "
+                "ya da 'Kenarlıksız / Pencereli tam ekran' moduna geç.")
     style = user32.GetWindowLongPtrW(hwnd, GWL_STYLE)
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)
@@ -579,10 +675,7 @@ def toggle_borderless(hwnd):
     _borderless_saved[hwnd] = (style, r)
     user32.SetWindowLongPtrW(hwnd, GWL_STYLE,
                              style & ~(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX))
-    mi = MONITORINFO()
-    mi.cbSize = ctypes.sizeof(MONITORINFO)
-    user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(mi))
-    m = mi.rcMonitor
+    m = monitor_rect(hwnd)
     user32.SetWindowPos(hwnd, 0, m.left, m.top, m.right - m.left, m.bottom - m.top,
                         SWP_FRAMECHANGED | SWP_NOOWNERZORDER)
     return "Kenarlıksız tam ekran açıldı. Geri almak için tekrar Ctrl+Alt+F."
@@ -659,6 +752,7 @@ def set_autostart(on):
 class LyricsOverlay(QWidget):
     PAD = 26
     GRIP = 18
+    fs_msg = Signal(str)  # arka plandaki tam ekran işleminden gelen bildirim
 
     def __init__(self):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool |
@@ -741,8 +835,18 @@ class LyricsOverlay(QWidget):
         self.hotkey = HotkeyThread()
         self.hotkey.pressed.connect(self.borderless_foreground)
         self.hotkey.failed.connect(lambda: self.notify("Ctrl+Alt+F kısayolu başka bir program tarafından kullanılıyor. "
-                                                       "Menüden 'Minecraft'ı kenarlıksız tam ekran yap'ı kullan."))
+                                                       "Menüdeki 'Tam ekran oyunlar' bölümünü kullan."))
         self.hotkey.start()
+
+        # tam ekran oyunları otomatik algılama
+        self.auto_fs = self.cfg.value("auto_fullscreen", "true") == "true"
+        self.last_target = None      # en son öndeki (bu pencere ve masaüstü dışındaki) pencere
+        self.fs_notified = set()     # aynı oyun için bildirimi tekrar tekrar gösterme
+        self.fs_fail = {}            # dönüştürülemeyen pencereler için deneme sayısı
+        self.fs_busy = False
+        self.fs_msg.connect(self.on_fs_msg)
+        self.fs_timer = QTimer(self, timeout=self.check_fullscreen)
+        self.fs_timer.start(1500)
 
         self.apply_lock(self.locked, save=False)
 
@@ -1003,6 +1107,8 @@ class LyricsOverlay(QWidget):
                        Qt.AlignCenter | Qt.TextWordWrap, self.message)
             return
 
+        if self.layout_dirty or len(self.heights) != len(self.lines):
+            self.relayout()  # sözler tam bu arada geldiyse yerleşimi hemen hesapla
         font = self.lyric_font()
         p.setFont(font)
         area_h = H - top
@@ -1151,20 +1257,87 @@ class LyricsOverlay(QWidget):
     def notify(self, text):
         self.tray.showMessage("Spotify Şarkı Sözleri", text, QSystemTrayIcon.Information, 5000)
 
+    # ---------------------------------------------------------------- tam ekran oyunlar
     def borderless_foreground(self):
+        """Ctrl+Alt+F: öndeki pencereyi kenarlıksız tam ekran yapar / geri alır."""
         hwnd = user32.GetForegroundWindow()
         if not hwnd or hwnd == int(self.winId()):
             return
-        self.notify(toggle_borderless(hwnd))
+        self.run_borderless(hwnd)
+
+    def borderless_last(self):
+        """Menüden: en son kullanılan pencereyi kenarlıksız tam ekran yapar / geri alır."""
+        if self.last_target and user32.IsWindow(self.last_target):
+            self.run_borderless(self.last_target)
+
+    def run_borderless(self, hwnd, note=""):
+        """Dönüştürme birkaç saniye sürebildiği için arka planda yapılır; animasyon donmaz."""
+        if self.fs_busy:
+            return
+        self.fs_busy = True
+        title = _win_text(hwnd, user32.GetWindowTextW) or "Pencere"
+
+        def work():
+            try:
+                msg = toggle_borderless(hwnd)
+            except Exception as e:
+                msg = f"İşlem yapılamadı: {e}"
+            finally:
+                self.fs_busy = False
+            if note and msg.startswith("Kenarlıksız"):
+                msg = note
+            self.fs_msg.emit(f"{title}: {msg}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_fs_msg(self, text):
+        self.notify(text)
         self.keep_on_top()
 
-    def borderless_minecraft(self):
-        hwnd = find_minecraft()
-        if not hwnd:
-            self.notify("Minecraft penceresi bulunamadı. Önce Minecraft'ı aç (pencere modunda).")
+    def set_auto_fs(self, on):
+        self.auto_fs = on
+        self.save("auto_fullscreen", "true" if on else "false")
+
+    def check_fullscreen(self):
+        """Öndeki pencere sözleri gizleyen "özel tam ekran" modundaysa:
+          - hile korumalı oyunlara dokunmaz, ne yapılacağını bir kez söyler,
+          - Minecraft (Java) gibi güvenle çevrilebilen oyunları kenarlıksız tam ekrana alır,
+          - diğer oyunlar için Ctrl+Alt+F'yi ya da oyunun kendi ayarını önerir."""
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd or self.fs_busy or hwnd == int(self.winId()):
             return
-        self.notify(toggle_borderless(hwnd))
-        self.keep_on_top()
+        if _win_text(hwnd, user32.GetClassNameW) in SHELL_CLASSES:
+            return
+        if _win_text(hwnd, user32.GetWindowTextW):
+            self.last_target = hwnd
+        if hwnd in _borderless_saved:
+            ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+            if ex & WS_EX_TOPMOST:
+                _borderless_saved.pop(hwnd)  # oyun kendi tam ekranına geri döndü (ör. F11)
+            else:
+                return
+        if not self.auto_fs or not self.isVisible() or not covers_monitor(hwnd):
+            return
+        if not (is_exclusive_fullscreen(hwnd) or d3d_fullscreen_running()):
+            return
+        exe = window_exe(hwnd)
+        name = os.path.basename(exe) or _win_text(hwnd, user32.GetWindowTextW)
+        title = _win_text(hwnd, user32.GetWindowTextW) or name
+        if has_anticheat(exe):
+            if name not in self.fs_notified:
+                self.fs_notified.add(name)
+                self.notify(f"{title}: hile korumalı oyun, otomatik olarak dokunulmadı. Sözlerin görünmesi için "
+                            "oyunun görüntü ayarından 'Pencereli tam ekran' ya da 'Kenarlıksız' modunu seç.")
+            return
+        if is_java_game(hwnd) and self.fs_fail.get(hwnd, 0) < 2:
+            self.fs_fail[hwnd] = self.fs_fail.get(hwnd, 0) + 1
+            self.run_borderless(hwnd, note="sözler görünsün diye kenarlıksız tam ekrana alındı. "
+                                           "Geri almak için Ctrl+Alt+F.")
+            return
+        if name not in self.fs_notified:
+            self.fs_notified.add(name)
+            self.notify(f"{title} özel tam ekranda, sözler üstünde görünmeyebilir. Oyun öndeyken Ctrl+Alt+F'ye bas "
+                        "ya da oyunun görüntü ayarından 'Kenarlıksız / Pencereli tam ekran' modunu seç.")
 
     def toggle_visible(self):
         if self.isVisible():
@@ -1245,8 +1418,21 @@ class LyricsOverlay(QWidget):
         va.triggered.connect(self.cycle_version)
 
         m.addSeparator()
-        m.addAction("Minecraft'ı kenarlıksız tam ekran yap / geri al", self.borderless_minecraft)
-        m.addAction("Öndeki oyunu kenarlıksız tam ekran yap:  Ctrl+Alt+F").setEnabled(False)
+        fm_ = m.addMenu("Tam ekran oyunlar")
+        afs = fm_.addAction("Otomatik algıla ve sözleri görünür yap")
+        afs.setCheckable(True)
+        afs.setChecked(self.auto_fs)
+        afs.toggled.connect(self.set_auto_fs)
+        fm_.addSeparator()
+        tgt = self.last_target if self.last_target and user32.IsWindow(self.last_target) else None
+        if tgt:
+            t = _win_text(tgt, user32.GetWindowTextW)
+            t = t if len(t) <= 40 else t[:38] + "…"
+            verb = "Eski haline döndür" if tgt in _borderless_saved else "Kenarlıksız tam ekran yap"
+            fm_.addAction(f"{verb}: {t}", self.borderless_last)
+        else:
+            fm_.addAction("Kenarlıksız tam ekran yap: (önce oyunu aç)").setEnabled(False)
+        fm_.addAction("Kısayol: oyun öndeyken Ctrl+Alt+F").setEnabled(False)
         m.addSeparator()
         m.addAction("Ekranın ortasına getir", self.center_window)
         m.addAction("Bu şarkının sözlerini yeniden ara", self.refetch)
