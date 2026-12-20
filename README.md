@@ -13,9 +13,9 @@ O an söylenen satır büyük ve parlak, söylenmiş satırlar üstte soluk, sı
 - **Senkron sözler:** Söylenen satır anında vurgulanır, geçmiş ve gelecek satırlar farklı tonlarda görünür.
 - **Spotify tarzı animasyon:** Yumuşak kaydırma, aktif satırın hafifçe büyümesi, kenarlarda kaybolan satırlar.
 - **Müzik araları:** Şarkının girişinde ve sözsüz bölümlerde Spotify'daki gibi dolan **• • •** noktaları.
-- **İstediğin yere taşı, boyutlandır:** Sürükle-bırak; her kenardan ve köşeden boyutlandırma.
+- **İstediğin yere taşı, boyutlandır:** Sürükle-bırak, sağ alt köşeden boyutlandırma.
 - **Müzik durunca kaybolur:** Spotify çalmıyorsa birkaç saniye sonra yavaşça gizlenir, müzik başlayınca geri gelir. `Ctrl+Alt+L` ile oyunun içinden de göster/gizle.
-- **Hafif:** Yalnızca ekranda bir şey değiştiğinde çizer; boşta işlemcinin %0.3'ünden azını kullanır.
+- **Hafif:** Yalnızca ekranda bir şey değiştiğinde çizer. Ölçülen kullanım (tek çekirdeğin yüzdesi): boşta ~%0.2, şarkı çalarken ~%4, otomatik senkron dinlerken ~%5–8.
 - **Temalar:** Koyu, Spotify Yeşili, Gece Mavisi, Mor, Kırmızı, Şeffaf (sadece yazı).
 - **Tam ekranda görünür:** Pencere sürekli en üstte tutulur ve odak çalmaz; oyunun içinde tıklarsan oyun küçülmez.
 - **Tam ekran oyunları otomatik algılar:** Sözleri gizleyen "özel tam ekran" modunu fark eder; Minecraft gibi güvenle çevrilebilen oyunları kendiliğinden kenarlıksız tam ekrana alır, hile korumalı oyunlara (Valorant, CS2…) hiç dokunmaz. Elle de `Ctrl+Alt+F` ile yapılabilir.
@@ -91,7 +91,7 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 | İşlem | Ne yapar |
 |---|---|
 | Sol tıkla sürükle | Pencereyi taşır |
-| Bir kenardan ya da köşeden sürükle | Boyutlandırır |
+| Sağ alt köşeden sürükle | Boyutlandırır |
 | `Ctrl` + fare tekerleği | Yazı boyutunu değiştirir |
 | `Shift` + fare tekerleği | Arka plan saydamlığını değiştirir |
 | Sağ tık | Ayarlar menüsü |
@@ -172,7 +172,7 @@ Söz kaydı doğru sürüme ait olsa bile zamanlaması birkaç saniye kayık ola
 2. **Vokali ayırır.** Şarkılarda vokal neredeyse her zaman ortadadır (iki kanalda eşit), enstrümanlar sağa-sola yayılır. Her 20 ms'de 200–4000 Hz bandında orta kanalın (L+R) yan kanala (L−R) göre baskın olduğu kısmın enerjisi hesaplanır: bu "şu an vokal var mı" sinyalidir.
 3. **Sözlerle karşılaştırır.** Sözlerden iki beklenti çıkarılır: *satır söylenirken vokal yüksek olmalı* ve *satır başlarında vokal yükselmeli*. Ses sinyali bu beklentilerle −8 ile +8 sn arasındaki her kaydırma için (0.05 sn adımla) karşılaştırılır ve en iyi örtüşen kaydırma bulunur.
 4. **Emin olmadan dokunmaz.** En iyi kaydırma, ondan uzaktaki ikinci adaydan belirgin şekilde iyi olmalı ve **en az 10 sn arayla yapılan iki ayrı tahmin birbirini tutmalı**. Nakaratların tekrarlanmasından doğan yanlış eşleşmeler böylece elenir. Şarkı vokalsiz ya da vokal ortada değilse uygulama hiçbir şeyi değiştirmez.
-5. **Oturunca bırakır.** Kaydırma kesinleşince o şarkı (ve seçili söz sürümü) için kaydedilir ve dinleme durur; şarkı tekrar çaldığında tekrar dinlemeye gerek kalmaz. Genelde 40–70 sn içinde oturur. Bir tahmin yaklaşık 40 ms sürer, oyun oynarken fark edilmez.
+5. **Oturunca bırakır.** Kaydırma kesinleşince o şarkı (ve seçili söz sürümü) için kaydedilir ve dinleme durur; şarkı tekrar çaldığında tekrar dinlemeye gerek kalmaz. Genelde 40–70 sn içinde oturur. Ses 50 ms'de bir, biriken veri bir seferde alınarak okunur; dinlemenin kendisi tek çekirdeğin ~%0.3'ünü, 5 sn'de bir yapılan tahminler ~%1.6'sını kullanır.
 
 Sözler kaydırılınca zıplamaz; ekrandaki zaman yeni değere yumuşakça kayar.
 
@@ -230,7 +230,7 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 | Sorun | Çözüm |
 |---|---|
 | "Spotify'da bir şarkı çal" yazıyor | Spotify **masaüstü uygulamasının** açık olduğundan ve bir şarkı çaldığından emin ol. Web sürümü desteklenmez. |
-| "Spotify çalıyor ama şarkı bilgisini paylaşmıyor" yazıyor | Spotify, Windows'a şarkı bilgisini göndermiyor. Spotify → **Ayarlar** → *Ekran* bölümündeki **"Medya tuşlarını kullanırken masaüstü kaplamasını göster"** (*Show desktop overlay when using media keys*) seçeneğini aç. |
+| "Spotify çalıyor ama şarkı bilgisini paylaşmıyor" yazıyor | Spotify, Windows'a şarkı bilgisini göndermiyor. Spotify → **Ayarlar** → **Görüntüle** → *Medya yerleşimi* bölümündeki **"Medya tuşlarını kullanırken masaüstü yerleşimini göster"** seçeneğini aç. (İngilizce arayüzde: *Settings → Display → Media overlay → Show desktop overlay when using media keys*.) |
 | Pencere hiç görünmüyor | Müzik çalmıyorsa *Müzik çalmazken gizle* yüzünden gizlenmiştir; müzik başlayınca gelir. Hemen görmek için `Ctrl+Alt+L`'ye bas. |
 | "Bu şarkı için söz bulunamadı" | Şarkı LRCLIB'de yok. Menüden **"Bu şarkının sözlerini yeniden ara"** dene. |
 | Sözler şarkının önünde / gerisinde | Otomatik senkron açıksa şarkının ilk 1 dakikasında kendiliğinden düzelir. Başlıkta "⚠ farklı sürüm" yazıyorsa menüden **Başka söz sürümü dene**. Yine olmazsa menü → **Bu şarkının senkronu**. |

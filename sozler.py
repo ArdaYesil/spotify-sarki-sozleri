@@ -271,6 +271,21 @@ class FeatureExtractor:
         centre = mid * (mid / (mid + side + 1e-9)) ** 4
         return float(np.log(np.sum(centre ** 2) + 1e-9))
 
+    def push_many(self, chunk):
+        """Birden çok HOP uzunluğundaki sesi tek seferde işler (daha az işlemci); her HOP için bir değer döner.
+        push() ile aynı sonucu verir."""
+        np = self.np
+        n = len(chunk) // HOP
+        x = np.vstack([self.tail, chunk[:n * HOP]])
+        self.tail = x[-(WIN - HOP):]
+        idx = np.arange(WIN)[None, :] + HOP * np.arange(n)[:, None]
+        frames = x[idx]  # (n, WIN, 2)
+        L = np.fft.rfft(frames[:, :, 0] * self.win, axis=1)[:, self.band]
+        R = np.fft.rfft(frames[:, :, 1] * self.win, axis=1)[:, self.band]
+        mid, side = np.abs(L + R), np.abs(L - R)
+        centre = mid * (mid / (mid + side + 1e-9)) ** 4
+        return np.log(np.sum(centre ** 2, axis=1) + 1e-9).tolist()
+
 
 def _smooth(np, x, sec):
     k = max(1, int(sec / FEAT_HOP))
@@ -331,6 +346,7 @@ class AutoSync(QObject):
     found = Signal(str, float)
     status = Signal(str)
 
+    BATCH = 5         # sesten bir seferde kaç adım (5 x 20 ms = 0.1 sn) okunup birlikte işlenir
     MIN_SEC = 35      # tahmin için gereken en az dinleme süresi
     KEEP_SEC = 120    # en fazla ne kadar geriye bakılır
     EVERY = 5         # kaç saniyede bir tahmin yapılır
@@ -382,19 +398,48 @@ class AutoSync(QObject):
                 continue
             try:
                 mic = sc.get_microphone(id=str(sc.default_speaker().name), include_loopback=True)
-                with mic.recorder(samplerate=SR, channels=2, blocksize=HOP) as rec:
+                # 0.3 sn'lik tampon: 50 ms'de bir boşaltırken taşıp ses kaybolmasın
+                with mic.recorder(samplerate=SR, channels=2, blocksize=int(SR * 0.3)) as rec:
                     fx = FeatureExtractor()
+                    buf = None
                     key = self.ov.track_key
                     self.state = "dinleniyor"
                     while self._alive and self._wanted() and self.ov.track_key == key:
-                        chunk = rec.record(numframes=HOP)
-                        p_end = self.ov.now_pos()
+                        chunk = self._read_audio(rec, np)
+                        if chunk is None or not len(chunk):
+                            continue
+                        p_end = self.ov.now_pos()  # tamponun sonu = şu an
                         if chunk.ndim == 1 or chunk.shape[1] < 2:
                             chunk = np.repeat(chunk.reshape(-1, 1), 2, axis=1)
-                        self._add(key, p_end - WIN / SR / 2, fx.push(chunk[:, :2]))
+                        buf = np.vstack([buf, chunk[:, :2].astype(np.float32)]) if buf is not None \
+                            else chunk[:, :2].astype(np.float32)
+                        n = len(buf) // HOP
+                        if n == 0:
+                            continue
+                        values = fx.push_many(buf[:n * HOP])
+                        rest = len(buf) - n * HOP
+                        for j, v in enumerate(values):
+                            hop_end = p_end - (rest + (n - 1 - j) * HOP) / SR
+                            self._add(key, hop_end - WIN / SR / 2, v)
+                        buf = buf[n * HOP:]
             except Exception:
                 self.state = "ses aygıtı okunamadı"
                 time.sleep(3)
+
+    def _read_audio(self, rec, np):
+        """50 ms uyuyup o ana kadar biriken sesi bir seferde alır.
+        soundcard'ın kendi bekleme döngüsü veri yokken ~1 ms'de bir uyanıp işlemci harcadığı için
+        (tek çekirdeğin ~%6'sı) biriken veri doğrudan boşaltılır; bu yol yoksa eski yönteme dönülür."""
+        if getattr(self, "_drain_ok", True):
+            try:
+                time.sleep(0.05)
+                parts = []
+                while rec._capture_available_frames() > 0:
+                    parts.append(rec.record(numframes=None))
+                return np.vstack(parts) if parts else None
+            except Exception:
+                self._drain_ok = False
+        return rec.record(numframes=HOP * self.BATCH)
 
     def _add(self, key, p, value):
         with self.lock:
@@ -918,8 +963,8 @@ class LyricsOverlay(QWidget):
                 self.set_lines([], [])
             if st.get("hidden"):
                 # Spotify çalıyor ama Windows'a şarkı bilgisini göndermiyor
-                self.message = ("Spotify çalıyor ama şarkı bilgisini paylaşmıyor.\nSpotify → Ayarlar → "
-                                "\"Medya tuşlarını kullanırken masaüstü kaplamasını göster\" seçeneğini aç.")
+                self.message = ("Spotify çalıyor ama şarkı bilgisini paylaşmıyor.\nSpotify → Ayarlar → Görüntüle → "
+                                "\"Medya tuşlarını kullanırken masaüstü yerleşimini göster\" seçeneğini aç.")
                 self.peek = True  # bu uyarı görünsün diye gizlenme
             else:
                 self.message = "Spotify'da bir şarkı çal"
@@ -1285,66 +1330,27 @@ class LyricsOverlay(QWidget):
             p.drawEllipse(QRectF(x0 + k * gapw - rr, cy - rr, rr * 2, rr * 2))
 
     # ---------------------------------------------------------------- fare
-    EDGE = 8  # kenardan bu kadar pikseldeyken boyutlandırma
-
-    def edges_at(self, pos):
-        """Farenin hangi kenar(lar)ın üzerinde olduğu: 'l', 'r', 't', 'b' harflerinden oluşan bir küme.
-        Sağ alt köşedeki tutamak daha geniş tutulur."""
-        x, y, w, h = pos.x(), pos.y(), self.width(), self.height()
-        if x > w - self.GRIP and y > h - self.GRIP:
-            return {"r", "b"}
-        e = set()
-        if x < self.EDGE:
-            e.add("l")
-        elif x > w - self.EDGE:
-            e.add("r")
-        if y < self.EDGE:
-            e.add("t")
-        elif y > h - self.EDGE:
-            e.add("b")
-        return e
-
-    @staticmethod
-    def edge_cursor(e):
-        if e in ({"l", "t"}, {"r", "b"}):
-            return Qt.SizeFDiagCursor
-        if e in ({"r", "t"}, {"l", "b"}):
-            return Qt.SizeBDiagCursor
-        if e & {"l", "r"}:
-            return Qt.SizeHorCursor
-        if e & {"t", "b"}:
-            return Qt.SizeVerCursor
-        return Qt.SizeAllCursor
+    def in_grip(self, pos):
+        return pos.x() > self.width() - self.GRIP and pos.y() > self.height() - self.GRIP
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            edges = self.edges_at(e.position().toPoint())
-            if edges:
-                self.resizing = (e.globalPosition().toPoint(), self.geometry(), edges)
+            if self.in_grip(e.position().toPoint()):
+                self.resizing = (e.globalPosition().toPoint(), self.size())
             else:
                 self.drag_off = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
 
     def mouseMoveEvent(self, e):
         gp = e.globalPosition().toPoint()
         if self.resizing:
-            start, g, edges = self.resizing
-            dx, dy = gp.x() - start.x(), gp.y() - start.y()
-            l, t, r, b = g.left(), g.top(), g.right(), g.bottom()
-            mw, mh = self.minimumWidth(), self.minimumHeight()
-            if "l" in edges:
-                l = min(l + dx, r - mw + 1)
-            if "r" in edges:
-                r = max(r + dx, l + mw - 1)
-            if "t" in edges:
-                t = min(t + dy, b - mh + 1)
-            if "b" in edges:
-                b = max(b + dy, t + mh - 1)
-            self.setGeometry(l, t, r - l + 1, b - t + 1)
+            start, size = self.resizing
+            d = gp - start
+            self.resize(max(self.minimumWidth(), size.width() + d.x()), max(self.minimumHeight(), size.height() + d.y()))
             self.layout_dirty = True
         elif self.drag_off is not None:
             self.move(gp - self.drag_off)
         else:
-            self.setCursor(self.edge_cursor(self.edges_at(e.position().toPoint())))
+            self.setCursor(Qt.SizeFDiagCursor if self.in_grip(e.position().toPoint()) else Qt.SizeAllCursor)
 
     def mouseReleaseEvent(self, e):
         if self.drag_off is not None or self.resizing:
