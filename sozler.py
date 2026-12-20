@@ -74,7 +74,13 @@ class MediaWatcher(QThread):
                 sess = s
                 break
         if sess is None:
-            return {"ok": False}
+            # Spotify medya oturumu yok. Spotify yine de çalıyorsa (pencere başlığı "Sanatçı - Şarkı" olur)
+            # Spotify'ın Windows'la bilgi paylaşma ayarı kapalıdır. Bunu 3 sn'de bir kontrol et.
+            now = time.monotonic()
+            if now - getattr(self, "_hidden_checked", 0) > 3:
+                self._hidden_checked = now
+                self._hidden = spotify_playing_without_session()
+            return {"ok": False, "hidden": getattr(self, "_hidden", False)}
         props = await sess.try_get_media_properties_async()
         tl = sess.get_timeline_properties()
         info = sess.get_playback_info()
@@ -579,6 +585,26 @@ def has_anticheat(exe):
     return found
 
 
+def spotify_playing_without_session():
+    """Spotify'ın penceresi "Sanatçı - Şarkı" başlığını gösteriyorsa Spotify çalıyordur."""
+    found = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            title = _win_text(hwnd, user32.GetWindowTextW)
+            if " - " in title and os.path.basename(window_exe(hwnd)).lower() == "spotify.exe":
+                found.append(hwnd)
+                return False
+        return True
+
+    try:
+        user32.EnumWindows(proto(cb), 0)
+    except Exception:
+        return False
+    return bool(found)
+
+
 def is_java_game(hwnd):
     """Minecraft (Java) ve istemcileri (SonOyuncu, Lunar, Badlion…) GLFW/LWJGL penceresi kullanır
     ve F11 ile tam ekrandan çıkar."""
@@ -682,21 +708,29 @@ def toggle_borderless(hwnd):
 
 
 class HotkeyThread(QThread):
-    """Ctrl+Alt+F genel kısayolunu dinler."""
-    pressed = Signal()
-    failed = Signal()
+    """Genel kısayolları dinler (oyun öndeyken de çalışır):
+    Ctrl+Alt+F → kenarlıksız tam ekran, Ctrl+Alt+L → sözleri göster/gizle."""
+    pressed = Signal(str)
+    failed = Signal(str)
+    KEYS = {1: "F", 2: "L"}
 
     def run(self):
         self.tid = ctypes.windll.kernel32.GetCurrentThreadId()
-        # MOD_ALT | MOD_CONTROL | MOD_NOREPEAT
-        if not user32.RegisterHotKey(None, 1, 0x0001 | 0x0002 | 0x4000, ord("F")):
-            self.failed.emit()
+        ok = []
+        for hid, key in self.KEYS.items():
+            # MOD_ALT | MOD_CONTROL | MOD_NOREPEAT
+            if user32.RegisterHotKey(None, hid, 0x0001 | 0x0002 | 0x4000, ord(key)):
+                ok.append(hid)
+            else:
+                self.failed.emit(key)
+        if not ok:
             return
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == 0x0312:  # WM_HOTKEY
-                self.pressed.emit()
-        user32.UnregisterHotKey(None, 1)
+            if msg.message == 0x0312 and msg.wParam in self.KEYS:  # WM_HOTKEY
+                self.pressed.emit(self.KEYS[msg.wParam])
+        for hid in ok:
+            user32.UnregisterHotKey(None, hid)
 
     def stop(self):
         if getattr(self, "tid", None):
@@ -784,10 +818,24 @@ class LyricsOverlay(QWidget):
         geo = self.cfg.value("geometry")
         if geo:
             self.setGeometry(*[int(v) for v in geo])
-        else:
+        if not geo or not self.on_some_screen():
+            # ilk açılış ya da kayıtlı konum artık bağlı olmayan bir monitörde: ana ekranın altına al
             scr = QGuiApplication.primaryScreen().availableGeometry()
-            w, h = 720, 320
+            w, h = min(self.width() if geo else 720, scr.width()), min(self.height() if geo else 320, scr.height())
             self.setGeometry(scr.x() + (scr.width() - w) // 2, scr.bottom() - h - 60, w, h)
+
+        # müzik çalmazken gizlenme
+        self.HIDE_AFTER = 8.0      # müzik durduktan kaç sn sonra kaybolsun
+        self.auto_hide = self.cfg.value("auto_hide", "true") == "true"
+        self.user_hidden = False   # kullanıcı Gizle dedi (menü / Ctrl+Alt+L)
+        self.peek = False          # müzik yokken kullanıcı Göster dedi: müzik başlayana kadar açık kalsın
+        self.last_playing = time.monotonic()
+        self.fade = 1.0
+        self._last_sig = None
+
+        # hızlı şarkı geçişinde her şarkı için ayrı arama yapılmasın
+        self.fetch_timer = QTimer(self, singleShot=True, interval=700, timeout=self.fetch_current)
+        self.pending_fetch = None
 
         # oynatma durumu
         self.track_key = None
@@ -833,9 +881,9 @@ class LyricsOverlay(QWidget):
         self.tray.show()
 
         self.hotkey = HotkeyThread()
-        self.hotkey.pressed.connect(self.borderless_foreground)
-        self.hotkey.failed.connect(lambda: self.notify("Ctrl+Alt+F kısayolu başka bir program tarafından kullanılıyor. "
-                                                       "Menüdeki 'Tam ekran oyunlar' bölümünü kullan."))
+        self.hotkey.pressed.connect(self.on_hotkey)
+        self.hotkey.failed.connect(lambda k: self.notify(
+            f"Ctrl+Alt+{k} kısayolu başka bir program tarafından kullanılıyor; aynı işi sağ tık menüsünden yapabilirsin."))
         self.hotkey.start()
 
         # tam ekran oyunları otomatik algılama
@@ -857,12 +905,23 @@ class LyricsOverlay(QWidget):
     def set_clock(self, pos, playing):
         self.clk_base, self.clk_mono, self.clk_playing = pos, time.monotonic(), playing
 
+    def fetch_current(self):
+        if self.pending_fetch and self.pending_fetch[0] == self.track_key:
+            self.fetcher.fetch(*self.pending_fetch)
+        self.pending_fetch = None
+
     def on_state(self, st):
         if not st.get("ok"):
             if self.track_key is not None or not self.lines:
                 self.track_key = None
                 self.title = self.artist = ""
                 self.set_lines([], [])
+            if st.get("hidden"):
+                # Spotify çalıyor ama Windows'a şarkı bilgisini göndermiyor
+                self.message = ("Spotify çalıyor ama şarkı bilgisini paylaşmıyor.\nSpotify → Ayarlar → "
+                                "\"Medya tuşlarını kullanırken masaüstü kaplamasını göster\" seçeneğini aç.")
+                self.peek = True  # bu uyarı görünsün diye gizlenme
+            else:
                 self.message = "Spotify'da bir şarkı çal"
             self.clk_playing = False
             return
@@ -882,7 +941,8 @@ class LyricsOverlay(QWidget):
                 self.message = "Reklam / bilinmeyen parça"
             else:
                 self.message = "Sözler yükleniyor…"
-                self.fetcher.fetch(key, st["title"], st["artist"], st["album"], st["end"])
+                self.pending_fetch = (key, st["title"], st["artist"], st["album"], st["end"])
+                self.fetch_timer.start()  # şarkı 0.7 sn değişmeden kalırsa aranır
         else:
             cur = self.now_pos()
             if st["playing"] != self.clk_playing or not st["playing"]:
@@ -1043,7 +1103,57 @@ class LyricsOverlay(QWidget):
             ka = 1 - math.exp(-dt * 10)
             for i in range(len(self.act)):
                 self.act[i] += ((1.0 if i == self.idx else 0.0) - self.act[i]) * ka
-        self.update()
+        self.update_visibility(now, dt)
+        # Yalnızca ekranda bir şey değiştiyse yeniden çiz. Sabit dururken çizim yapılmaz;
+        # bu, işlemci kullanımını ve oyunlardaki etkisini büyük ölçüde azaltır.
+        sig = self.frame_signature(now)
+        changed = sig != self._last_sig
+        if changed and self.isVisible():
+            self._last_sig = sig
+            self.update()
+            self._last_change = now
+        # Zamanlayıcı hızı duruma göre: animasyon varken 60 fps, sabitken 20, gizliyken 5 kez/sn.
+        # Sabitken bile bir sonraki satır geçişi en geç 50 ms gecikmeyle yakalanır.
+        if not self.isVisible():
+            interval = 200
+        elif now - getattr(self, "_last_change", 0) < 0.6:
+            interval = 16
+        else:
+            interval = 50
+        if self.anim.interval() != interval:
+            self.anim.setInterval(interval)
+
+    def frame_signature(self, now):
+        """Ekranda görünen her şeyin kabaca özeti; değişmediyse çizime gerek yok."""
+        gap_anim = 0
+        if self.lines and 0 <= self.idx < len(self.lines) and self.lines[self.idx] == GAP and self.clk_playing:
+            gap_anim = int(now * 30)  # müzik arası noktaları: ~30 fps yeter
+        act_sum = round(sum(self.act), 3) if self.act else 0
+        return (round(self.scroll, 1), self.idx, act_sum, round(self.offset_shown, 3), gap_anim,
+                self.title, self.artist, self.clk_playing, self.message, self.estimated, self.version_warn,
+                self.offset_src, self.theme, round(self.bg_opacity, 3), self.font_px, self.align_center,
+                self.show_header, self.hover, self.locked, self.width(), self.height(), len(self.lines),
+                round(self.fade, 2), self.layout_dirty)
+
+    # ---------------------------------------------------------------- otomatik gizlenme
+    def update_visibility(self, now, dt):
+        """Müzik çalmıyorsa (ve ayar açıksa) birkaç saniye sonra yavaşça kaybolur, müzik başlayınca geri gelir."""
+        if self.clk_playing:
+            self.last_playing = now
+            self.peek = False
+        idle = now - self.last_playing > self.HIDE_AFTER
+        want = not self.user_hidden and (not self.auto_hide or not idle or self.peek
+                                         or self.drag_off is not None or self.resizing)
+        target = 1.0 if want else 0.0
+        if want and not self.isVisible():
+            self.fade = 0.0
+            self.show()
+            self.keep_on_top()
+        self.fade += (target - self.fade) * (1 - math.exp(-dt * 6))
+        if abs(target - self.fade) < 0.01:
+            self.fade = target
+        if not want and self.fade == 0.0 and self.isVisible():
+            self.hide()
 
     def keep_on_top(self):
         if self.isVisible():
@@ -1057,6 +1167,7 @@ class LyricsOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
+        p.setOpacity(self.fade)
         W, H = self.width(), self.height()
         th = THEMES[self.theme]
         path = QPainterPath()
@@ -1174,27 +1285,66 @@ class LyricsOverlay(QWidget):
             p.drawEllipse(QRectF(x0 + k * gapw - rr, cy - rr, rr * 2, rr * 2))
 
     # ---------------------------------------------------------------- fare
-    def in_grip(self, pos):
-        return pos.x() > self.width() - self.GRIP and pos.y() > self.height() - self.GRIP
+    EDGE = 8  # kenardan bu kadar pikseldeyken boyutlandırma
+
+    def edges_at(self, pos):
+        """Farenin hangi kenar(lar)ın üzerinde olduğu: 'l', 'r', 't', 'b' harflerinden oluşan bir küme.
+        Sağ alt köşedeki tutamak daha geniş tutulur."""
+        x, y, w, h = pos.x(), pos.y(), self.width(), self.height()
+        if x > w - self.GRIP and y > h - self.GRIP:
+            return {"r", "b"}
+        e = set()
+        if x < self.EDGE:
+            e.add("l")
+        elif x > w - self.EDGE:
+            e.add("r")
+        if y < self.EDGE:
+            e.add("t")
+        elif y > h - self.EDGE:
+            e.add("b")
+        return e
+
+    @staticmethod
+    def edge_cursor(e):
+        if e in ({"l", "t"}, {"r", "b"}):
+            return Qt.SizeFDiagCursor
+        if e in ({"r", "t"}, {"l", "b"}):
+            return Qt.SizeBDiagCursor
+        if e & {"l", "r"}:
+            return Qt.SizeHorCursor
+        if e & {"t", "b"}:
+            return Qt.SizeVerCursor
+        return Qt.SizeAllCursor
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            if self.in_grip(e.position().toPoint()):
-                self.resizing = (e.globalPosition().toPoint(), self.size())
+            edges = self.edges_at(e.position().toPoint())
+            if edges:
+                self.resizing = (e.globalPosition().toPoint(), self.geometry(), edges)
             else:
                 self.drag_off = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
 
     def mouseMoveEvent(self, e):
         gp = e.globalPosition().toPoint()
         if self.resizing:
-            start, size = self.resizing
-            d = gp - start
-            self.resize(max(self.minimumWidth(), size.width() + d.x()), max(self.minimumHeight(), size.height() + d.y()))
+            start, g, edges = self.resizing
+            dx, dy = gp.x() - start.x(), gp.y() - start.y()
+            l, t, r, b = g.left(), g.top(), g.right(), g.bottom()
+            mw, mh = self.minimumWidth(), self.minimumHeight()
+            if "l" in edges:
+                l = min(l + dx, r - mw + 1)
+            if "r" in edges:
+                r = max(r + dx, l + mw - 1)
+            if "t" in edges:
+                t = min(t + dy, b - mh + 1)
+            if "b" in edges:
+                b = max(b + dy, t + mh - 1)
+            self.setGeometry(l, t, r - l + 1, b - t + 1)
             self.layout_dirty = True
         elif self.drag_off is not None:
             self.move(gp - self.drag_off)
         else:
-            self.setCursor(Qt.SizeFDiagCursor if self.in_grip(e.position().toPoint()) else Qt.SizeAllCursor)
+            self.setCursor(self.edge_cursor(self.edges_at(e.position().toPoint())))
 
     def mouseReleaseEvent(self, e):
         if self.drag_off is not None or self.resizing:
@@ -1339,12 +1489,36 @@ class LyricsOverlay(QWidget):
             self.notify(f"{title} özel tam ekranda, sözler üstünde görünmeyebilir. Oyun öndeyken Ctrl+Alt+F'ye bas "
                         "ya da oyunun görüntü ayarından 'Kenarlıksız / Pencereli tam ekran' modunu seç.")
 
+    def on_hotkey(self, key):
+        if key == "F":
+            self.borderless_foreground()
+        elif key == "L":
+            self.toggle_visible()
+
     def toggle_visible(self):
-        if self.isVisible():
-            self.hide()
+        """Gizle / Göster (menü, tepsi simgesi, Ctrl+Alt+L). Müzik yokken Göster denirse,
+        otomatik gizlenme müzik başlayana kadar beklemeye alınır."""
+        if self.isVisible() and self.fade > 0.5:
+            self.user_hidden = True
+            self.peek = False
         else:
-            self.show()
-            self.keep_on_top()
+            self.user_hidden = False
+            self.peek = True
+        self.update_visibility(time.monotonic(), 0.0)
+
+    def set_auto_hide(self, on):
+        self.auto_hide = on
+        self.save("auto_hide", "true" if on else "false")
+
+    def on_some_screen(self):
+        """Pencerenin en az %30'u bağlı ekranlardan birinin içinde mi?"""
+        g = self.frameGeometry()
+        area = max(1, g.width() * g.height())
+        for s in QGuiApplication.screens():
+            r = s.availableGeometry().intersected(g)
+            if r.width() > 0 and r.height() > 0 and r.width() * r.height() >= area * 0.3:
+                return True
+        return False
 
     def center_window(self):
         scr = self.screen().availableGeometry()
@@ -1358,7 +1532,12 @@ class LyricsOverlay(QWidget):
         m.addAction(head)
         m.addSeparator()
 
-        m.addAction("Gizle" if self.isVisible() else "Göster", self.toggle_visible)
+        shown = self.isVisible() and self.fade > 0.5
+        m.addAction(("Gizle" if shown else "Göster") + "  (Ctrl+Alt+L)", self.toggle_visible)
+        ah = m.addAction("Müzik çalmazken gizle")
+        ah.setCheckable(True)
+        ah.setChecked(self.auto_hide)
+        ah.toggled.connect(self.set_auto_hide)
         lock = m.addAction("Kilitle (tıklamalar arkaya geçsin)")
         lock.setCheckable(True)
         lock.setChecked(self.locked)

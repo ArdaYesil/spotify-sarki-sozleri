@@ -13,7 +13,9 @@ O an söylenen satır büyük ve parlak, söylenmiş satırlar üstte soluk, sı
 - **Senkron sözler:** Söylenen satır anında vurgulanır, geçmiş ve gelecek satırlar farklı tonlarda görünür.
 - **Spotify tarzı animasyon:** Yumuşak kaydırma, aktif satırın hafifçe büyümesi, kenarlarda kaybolan satırlar.
 - **Müzik araları:** Şarkının girişinde ve sözsüz bölümlerde Spotify'daki gibi dolan **• • •** noktaları.
-- **İstediğin yere taşı, boyutlandır:** Sürükle-bırak, sağ alt köşeden boyutlandırma.
+- **İstediğin yere taşı, boyutlandır:** Sürükle-bırak; her kenardan ve köşeden boyutlandırma.
+- **Müzik durunca kaybolur:** Spotify çalmıyorsa birkaç saniye sonra yavaşça gizlenir, müzik başlayınca geri gelir. `Ctrl+Alt+L` ile oyunun içinden de göster/gizle.
+- **Hafif:** Yalnızca ekranda bir şey değiştiğinde çizer; boşta işlemcinin %0.3'ünden azını kullanır.
 - **Temalar:** Koyu, Spotify Yeşili, Gece Mavisi, Mor, Kırmızı, Şeffaf (sadece yazı).
 - **Tam ekranda görünür:** Pencere sürekli en üstte tutulur ve odak çalmaz; oyunun içinde tıklarsan oyun küçülmez.
 - **Tam ekran oyunları otomatik algılar:** Sözleri gizleyen "özel tam ekran" modunu fark eder; Minecraft gibi güvenle çevrilebilen oyunları kendiliğinden kenarlıksız tam ekrana alır, hile korumalı oyunlara (Valorant, CS2…) hiç dokunmaz. Elle de `Ctrl+Alt+F` ile yapılabilir.
@@ -89,17 +91,19 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 | İşlem | Ne yapar |
 |---|---|
 | Sol tıkla sürükle | Pencereyi taşır |
-| Sağ alt köşeden sürükle | Boyutlandırır |
+| Bir kenardan ya da köşeden sürükle | Boyutlandırır |
 | `Ctrl` + fare tekerleği | Yazı boyutunu değiştirir |
 | `Shift` + fare tekerleği | Arka plan saydamlığını değiştirir |
 | Sağ tık | Ayarlar menüsü |
 | Tepsideki yeşil simgeye tıkla | Pencereyi gizler / gösterir |
+| `Ctrl` + `Alt` + `L` | Pencereyi gizler / gösterir (oyun öndeyken de çalışır) |
 | Tepsideki simgeye sağ tık | Ayarlar menüsü (pencere kilitliyken de çalışır) |
 | `Ctrl` + `Alt` + `F` | Öndeki oyunu kenarlıksız tam ekran yapar / geri alır |
 
 ### Ayarlar menüsü
 
-- **Gizle / Göster**
+- **Gizle / Göster (Ctrl+Alt+L):** Müzik yokken *Göster* dersen pencere müzik başlayana kadar açık kalır.
+- **Müzik çalmazken gizle:** Varsayılan olarak açık. Müzik durduktan 8 sn sonra pencere yavaşça kaybolur, müzik başlayınca geri gelir.
 - **Kilitle (tıklamalar arkaya geçsin):** Pencere tıklanamaz olur, oyun ya da video oynarken yanlışlıkla tıklamazsın. Kilidi açmak için tepsideki yeşil simgeye sağ tıkla.
 - **Yazı boyutu**
 - **Tema**
@@ -110,7 +114,7 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 - **Otomatik senkron (sesi dinleyerek):** Açık/kapalı. Altındaki *durum* satırı ne yaptığını gösterir: *dinleniyor*, *henüz emin değil*, *oturdu (+0.2 sn)*.
 - **Başka söz sürümü dene (1/5):** Bulunan söz kayıtları arasında geçiş yapar; seçimin hatırlanır.
 - **Tam ekran oyunlar:** otomatik algılamayı açıp kapatma ve en son kullanılan pencereyi kenarlıksız tam ekran yapma / geri alma.
-- **Ekranın ortasına getir:** Pencere ekran dışında kaldıysa kurtarır.
+- **Ekranın ortasına getir:** Pencereyi ortaya alır. (Kayıtlı konum artık bağlı olmayan bir monitördeyse, örneğin laptopu ikinci ekrandan ayırdıysan, uygulama açılışta pencereyi zaten kendiliğinden ana ekrana alır.)
 - **Bu şarkının sözlerini yeniden ara**
 - **Windows açılışında başlat**
 - **Çıkış**
@@ -177,7 +181,7 @@ Testlerde sözler bilerek −5 ile +7 sn arasında kaydırıldı; uygulama 60 sn
 ### 4. Çizim ve animasyon
 `LyricsOverlay`, çerçevesiz ve saydam bir **PySide6 (Qt)** penceresidir; her şeyi `QPainter` ile kendisi çizer:
 
-- Saniyede ~60 kez o anki konuma göre aktif satır bulunur (ikili arama).
+- O anki konuma göre aktif satır bulunur (ikili arama). Pencere **yalnızca ekranda bir şey değiştiğinde** yeniden çizilir: satır geçişi animasyonu sırasında 60 fps, sabitken hiç çizim yok. Zamanlayıcı da duruma göre yavaşlar (animasyonda 60, sabitken 20, gizliyken 5 kez/sn); boşta işlemci kullanımı %2.2'den %0.23'e indi.
 - Kaydırma, hedef satıra **üstel yumuşatma** ile yaklaşır; bu sayede Spotify'daki gibi yumuşak bir kayma olur.
 - Her satırın bir "aktiflik" değeri vardır; aktif satır bu değerle beyaza döner ve %90'dan %100 boyuta büyür.
 - Pencerenin üst ve alt kenarına yaklaşan satırlar yavaşça saydamlaşır.
@@ -226,6 +230,8 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 | Sorun | Çözüm |
 |---|---|
 | "Spotify'da bir şarkı çal" yazıyor | Spotify **masaüstü uygulamasının** açık olduğundan ve bir şarkı çaldığından emin ol. Web sürümü desteklenmez. |
+| "Spotify çalıyor ama şarkı bilgisini paylaşmıyor" yazıyor | Spotify, Windows'a şarkı bilgisini göndermiyor. Spotify → **Ayarlar** → *Ekran* bölümündeki **"Medya tuşlarını kullanırken masaüstü kaplamasını göster"** (*Show desktop overlay when using media keys*) seçeneğini aç. |
+| Pencere hiç görünmüyor | Müzik çalmıyorsa *Müzik çalmazken gizle* yüzünden gizlenmiştir; müzik başlayınca gelir. Hemen görmek için `Ctrl+Alt+L`'ye bas. |
 | "Bu şarkı için söz bulunamadı" | Şarkı LRCLIB'de yok. Menüden **"Bu şarkının sözlerini yeniden ara"** dene. |
 | Sözler şarkının önünde / gerisinde | Otomatik senkron açıksa şarkının ilk 1 dakikasında kendiliğinden düzelir. Başlıkta "⚠ farklı sürüm" yazıyorsa menüden **Başka söz sürümü dene**. Yine olmazsa menü → **Bu şarkının senkronu**. |
 | Otomatik senkron hep "henüz emin değil" diyor | Şarkıda vokal ortada değil, çok az vokal var ya da oyun/Discord sesi çok baskın. Bu durumda uygulama bilerek dokunmaz; elle ayarla. |
@@ -233,7 +239,7 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 | `Ctrl+Alt+F` çalışmıyor | Kısayol başka bir program tarafından kullanılıyor olabilir (başlangıçta bildirim çıkar). Menüdeki **Tam ekran oyunlar → Kenarlıksız tam ekran yap** seçeneğini kullan. |
 | Oyunun F11 / tam ekran ayarını bilerek kullanmak istiyorum | Menü → **Tam ekran oyunlar** → *Otomatik algıla*'nın işaretini kaldır. |
 | Pencere kilitli, tıklanmıyor | Saatin yanındaki yeşil simgeye sağ tıkla → **Kilitle**'nin işaretini kaldır. |
-| Pencere ekranda yok | Tepsideki simgeye sağ tıkla → **Ekranın ortasına getir**. |
+| Pencere ekranın bir köşesinde kayboldu | Tepsideki simgeye sağ tıkla → **Ekranın ortasına getir**. |
 | `python` bulunamadı hatası | Python'u yeniden kurup *"Add python.exe to PATH"* kutusunu işaretle. |
 
 ---
