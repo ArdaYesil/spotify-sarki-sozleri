@@ -107,7 +107,7 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 - **Kilitle (tıklamalar arkaya geçsin):** Pencere tıklanamaz olur, oyun ya da video oynarken yanlışlıkla tıklamazsın. Kilidi açmak için tepsideki yeşil simgeye sağ tıkla.
 - **Yazı boyutu**
 - **Tema**
-- **Arka plan saydamlığı:** `%0` seçilirse sadece yazı görünür.
+- **Arka plan saydamlığı:** `%0` seçilirse sadece yazı görünür. Fareyi üzerine getirince pencerenin sınırları ve sağ alt köşedeki boyutlandırma tutamağı belirir; böylece saydamken de taşıyıp boyutlandırabilirsin. Tıklamaların pencereden arkaya geçmesini istiyorsan **Kilitle**'yi aç.
 - **Ortalı yazı:** Varsayılan Spotify gibi sola yaslıdır.
 - **Şarkı adını göster:** Üstteki "▶ Şarkı • Sanatçı" satırı.
 - **Bu şarkının senkronu:** Sözler hâlâ önde/geride kalıyorsa 0.3 sn'lik adımlarla elle düzeltir. Elle ayar o şarkı için otomatik senkronu kapatır; **Sıfırla** dersen otomatik senkron yeniden dener.

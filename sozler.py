@@ -1222,14 +1222,29 @@ class LyricsOverlay(QWidget):
             bg = QColor(th["bg"])
             bg.setAlphaF(self.bg_opacity)
             p.fillPath(path, bg)
-        if (self.hover or transparent) and not self.locked:
-            # kenarlık + boyutlandırma tutamacı yalnızca fare üzerindeyken
-            p.setPen(QColor(255, 255, 255, 70 if self.hover else 0))
-            p.drawPath(path)
+        if not self.locked:
+            if transparent:
+                # Windows tamamen saydam pikselleri tıklanamaz sayar. Göze görünmeyen (1/255) bir dolgu,
+                # saydamlık %0'dayken de pencerenin taşınabilmesini ve boyutlandırılabilmesini sağlar.
+                p.fillPath(path, QColor(0, 0, 0, 1))
+                if self.hover:
+                    # fare üzerindeyken pencerenin sınırları görünsün
+                    p.fillPath(path, QColor(0, 0, 0, 90))
             if self.hover:
-                p.setPen(QColor(255, 255, 255, 120))
-                for d in (6, 11, 16):
-                    p.drawLine(W - d, H - 4, W - 4, H - d)
+                # kenarlık + sağ alt köşedeki boyutlandırma tutamağı yalnızca fare üzerindeyken
+                p.setPen(QColor(255, 255, 255, 90))
+                p.drawPath(path)
+                g = self.GRIP + 6
+                grip = QPainterPath()
+                grip.moveTo(W, H - g)
+                grip.lineTo(W, H - 18)
+                grip.quadTo(W, H, W - 18, H)
+                grip.lineTo(W - g, H)
+                grip.closeSubpath()
+                p.fillPath(grip, QColor(255, 255, 255, 60))
+                p.setPen(QColor(255, 255, 255, 200))
+                for d in (7, 12, 17):
+                    p.drawLine(W - d, H - 5, W - 5, H - d)
         p.setClipPath(path)
 
         top = 8.0
@@ -1331,7 +1346,8 @@ class LyricsOverlay(QWidget):
 
     # ---------------------------------------------------------------- fare
     def in_grip(self, pos):
-        return pos.x() > self.width() - self.GRIP and pos.y() > self.height() - self.GRIP
+        g = self.GRIP + 6  # çizilen tutamakla aynı boyut
+        return pos.x() > self.width() - g and pos.y() > self.height() - g
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
