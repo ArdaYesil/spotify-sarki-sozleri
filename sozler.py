@@ -28,7 +28,7 @@ import requests
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QObject, QRectF, QSettings, QPoint, QLockFile, QDir
 from PySide6.QtGui import (QPainter, QColor, QFont, QFontMetricsF, QPainterPath, QIcon, QPixmap,
                            QAction, QActionGroup, QGuiApplication)
-from PySide6.QtWidgets import QApplication, QWidget, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QWidget, QMenu, QSystemTrayIcon, QColorDialog
 
 APP_NAME = "SpotifySozler"
 UA = {"User-Agent": "SpotifySozlerOverlay/1.0"}
@@ -42,6 +42,11 @@ THEMES = {
     "Mor":           {"bg": "#4b1f6e", "active": (255, 255, 255, 1.0), "past": (255, 255, 255, .65), "future": (0, 0, 0, .65)},
     "Kırmızı":       {"bg": "#8c1d2c", "active": (255, 255, 255, 1.0), "past": (255, 255, 255, .65), "future": (0, 0, 0, .65)},
     "Şeffaf":        {"bg": None,      "active": (255, 255, 255, 1.0), "past": (255, 255, 255, .70), "future": (255, 255, 255, .45)},
+}
+# Yazı rengi seçenekleri: "smart" arka plana göre kendiliğinden, "theme" temanın kendi renkleri, diğerleri sabit
+TEXT_COLORS = {
+    "Beyaz": "#ffffff", "Siyah": "#000000", "Sarı": "#ffe14d", "Turuncu": "#ff9f43", "Kırmızı": "#ff5c5c",
+    "Pembe": "#ff7ac6", "Mor": "#b98cff", "Mavi": "#5cb3ff", "Turkuaz": "#4de8e0", "Yeşil": "#4be07b",
 }
 GAP = "\u0000gap"  # müzik arası (♪) satırı
 
@@ -490,6 +495,43 @@ def rgba(t):
     return c
 
 
+def luminance(c):
+    """WCAG göreli parlaklık (0 siyah, 1 beyaz)."""
+    def f(v):
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF())
+
+
+def contrast(a, b):
+    """İki renk arasındaki WCAG kontrast oranı (1–21)."""
+    la, lb = luminance(a), luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def opposite_color(bg, prev=None, want=7.0):
+    """Arka planın zıttı olan, okunaklı yazı rengi.
+    Ton renk çemberinde tam karşıdan (180°) alınır; açıklık ise kontrast en az `want` olana kadar beyaza ya da
+    siyaha doğru kaydırılır. (Rengi yalnızca ters çevirmek yetmez: grinin tersi yine gridir ve okunmaz.)
+    `prev` verilirse açık/koyu yönü ancak diğer yön belirgin şekilde iyiyse değişir; renk gidip gelmez."""
+    cw, cb = contrast(QColor("white"), bg), contrast(QColor("black"), bg)
+    light = cw >= cb
+    if prev is not None:
+        prev_light = luminance(prev) > luminance(bg)
+        if prev_light != light and max(cw, cb) < 1.35 * min(cw, cb):
+            light = prev_light
+    hue = bg.hslHueF()
+    sat = bg.hslSaturationF() * min(1.0, 4 * min(bg.lightnessF(), 1 - bg.lightnessF()))
+    if hue < 0 or sat < 0.12:
+        return QColor("white") if light else QColor("black")  # gri tonların zıt tonu yoktur
+    hue, sat = (hue + 0.5) % 1.0, min(0.95, 0.45 + sat * 0.5)
+    for i in range(26):
+        li = 0.60 + 0.40 * i / 25 if light else 0.40 - 0.40 * i / 25
+        c = QColor.fromHslF(hue, sat, li)
+        if contrast(c, bg) >= want:
+            return c
+    return QColor("white") if light else QColor("black")
+
+
 def mix(a, b, k):
     return QColor.fromRgbF(a.redF() + (b.redF() - a.redF()) * k, a.greenF() + (b.greenF() - a.greenF()) * k,
                            a.blueF() + (b.blueF() - a.blueF()) * k, a.alphaF() + (b.alphaF() - a.alphaF()) * k)
@@ -648,6 +690,59 @@ def spotify_playing_without_session():
     except Exception:
         return False
     return bool(found)
+
+
+gdi32 = ctypes.windll.gdi32
+user32.GetDC.argtypes, user32.GetDC.restype = [wintypes.HWND], wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+gdi32.CreateCompatibleDC.argtypes, gdi32.CreateCompatibleDC.restype = [wintypes.HDC], wintypes.HDC
+gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+gdi32.SelectObject.argtypes, gdi32.SelectObject.restype = [wintypes.HDC, wintypes.HGDIOBJ], wintypes.HGDIOBJ
+gdi32.StretchBlt.argtypes = [wintypes.HDC] + [ctypes.c_int] * 4 + [wintypes.HDC] + [ctypes.c_int] * 4 + [wintypes.DWORD]
+gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+                            ctypes.c_void_p, wintypes.UINT]
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+
+
+def screen_color_under(hwnd, w=40, h=24):
+    """Pencerenin kapladığı alanda ekranda görünen baskın rengi bulur (okunamazsa None).
+    Alan 40x24 noktaya indirgenir ve her kanalın ortancası alınır: yazılar alanın küçük bir kısmını
+    kapladığından ortanca, yazıyı değil arkasındaki rengi verir. Görüntü saklanmaz."""
+    r = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(r)) or r.right <= r.left or r.bottom <= r.top:
+        return None
+    buf = (ctypes.c_ubyte * (w * h * 4))()
+    screen = user32.GetDC(None)
+    if not screen:
+        return None
+    dc = bmp = old = None
+    try:
+        dc = gdi32.CreateCompatibleDC(screen)
+        bmp = gdi32.CreateCompatibleBitmap(screen, w, h)
+        old = gdi32.SelectObject(dc, bmp)
+        if not gdi32.StretchBlt(dc, 0, 0, w, h, screen, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                                0x00CC0020):  # SRCCOPY
+            return None
+        gdi32.SelectObject(dc, old)
+        old = None
+        # BITMAPINFOHEADER: 32 bit, yukarıdan aşağıya
+        head = (ctypes.c_int32 * 11)(40, w, -h, 1 | (32 << 16), 0, 0, 0, 0, 0, 0, 0)
+        if gdi32.GetDIBits(dc, bmp, 0, h, buf, head, 0) != h:
+            return None
+    finally:
+        if old:
+            gdi32.SelectObject(dc, old)
+        if bmp:
+            gdi32.DeleteObject(bmp)
+        if dc:
+            gdi32.DeleteDC(dc)
+        user32.ReleaseDC(None, screen)
+    raw = bytes(buf)
+    mid = w * h // 2
+    b, g, red = (sorted(raw[i::4])[mid] for i in range(3))
+    return QColor(red, g, b)
 
 
 def is_java_game(hwnd):
@@ -848,6 +943,13 @@ class LyricsOverlay(QWidget):
         if self.theme not in THEMES:
             self.theme = "Koyu"
         self.bg_opacity = float(self.cfg.value("bg_opacity", 0.78))
+        # yazı rengi: "smart" (arka planın zıttı), "theme" ya da "#rrggbb"
+        self.text_color = str(self.cfg.value("text_color", "smart"))
+        if self.text_color not in ("smart", "theme") and not QColor(self.text_color).isValid():
+            self.text_color = "smart"
+        self.color_target = QColor("white")  # akıllı renk: ulaşılacak renk
+        self.color_shown = QColor("white")   # ekrandaki renk, hedefe yumuşakça yaklaşır
+        self.sampled_bg = None               # rengin en son hesaplandığı arka plan
         self.align_center = self.cfg.value("align_center", "false") == "true"
         self.show_header = self.cfg.value("show_header", "true") == "true"
         self.cfg.remove("offset")  # eski sürümün tüm şarkılar için ortak ayarı
@@ -916,6 +1018,8 @@ class LyricsOverlay(QWidget):
         self.anim.start(16)
         self.top_timer = QTimer(self, timeout=self.keep_on_top)
         self.top_timer.start(800)
+        self.color_timer = QTimer(self, timeout=self.update_smart_color)
+        self.color_timer.start(1000)
 
         self.tray = QSystemTrayIcon(make_icon(), self)
         self.tray.setToolTip("Spotify Şarkı Sözleri")
@@ -1148,6 +1252,10 @@ class LyricsOverlay(QWidget):
             ka = 1 - math.exp(-dt * 10)
             for i in range(len(self.act)):
                 self.act[i] += ((1.0 if i == self.idx else 0.0) - self.act[i]) * ka
+        if self.color_shown != self.color_target:
+            self.color_shown = mix(self.color_shown, self.color_target, 1 - math.exp(-dt * 6))
+            if all(abs(a - b) <= 2 for a, b in zip(self.color_shown.getRgb(), self.color_target.getRgb())):
+                self.color_shown = QColor(self.color_target)
         self.update_visibility(now, dt)
         # Yalnızca ekranda bir şey değiştiyse yeniden çiz. Sabit dururken çizim yapılmaz;
         # bu, işlemci kullanımını ve oyunlardaki etkisini büyük ölçüde azaltır.
@@ -1178,7 +1286,60 @@ class LyricsOverlay(QWidget):
                 self.title, self.artist, self.clk_playing, self.message, self.estimated, self.version_warn,
                 self.offset_src, self.theme, round(self.bg_opacity, 3), self.font_px, self.align_center,
                 self.show_header, self.hover, self.locked, self.width(), self.height(), len(self.lines),
-                round(self.fade, 2), self.layout_dirty)
+                round(self.fade, 2), self.layout_dirty, self.text_color, self.color_shown.rgb())
+
+    # ---------------------------------------------------------------- yazı rengi
+    def background_color(self):
+        """Yazının arkasında görünen renk; şu an bilinemiyorsa None."""
+        theme_bg = THEMES[self.theme]["bg"]
+        if theme_bg and self.bg_opacity >= 0.9:
+            return QColor(theme_bg)  # arka plan zaten neredeyse opak, ekrana bakmaya gerek yok
+        if not self.isVisible() or self.hover or self.fade < 1.0:
+            return None  # fare üzerindeyken beliren koyu çerçeve ölçümü yanıltır
+        fg = user32.GetForegroundWindow()
+        if fg and has_anticheat(window_exe(fg)):
+            return QColor(theme_bg or "#121212")  # hile korumalı oyun öndeyken ekran hiç okunmaz
+        return screen_color_under(int(self.winId()))
+
+    def update_smart_color(self, force=False):
+        if self.text_color != "smart":
+            return
+        try:
+            bg = self.background_color()
+        except Exception:
+            return
+        if bg is None:
+            return
+        if not force and self.sampled_bg is not None and \
+                max(abs(a - b) for a, b in zip(bg.getRgb(), self.sampled_bg.getRgb())) < 14:
+            return  # arka plan neredeyse aynı: rengi kıpırdatma
+        self.sampled_bg = bg
+        self.color_target = opposite_color(bg, self.color_target)
+
+    def text_colors(self):
+        """(söylenen, geçmiş, gelecek, gölge) renkleri."""
+        th = THEMES[self.theme]
+        if self.text_color == "theme":
+            act, past, fut = rgba(th["active"]), rgba(th["past"]), rgba(th["future"])
+        else:
+            act = QColor(self.color_shown) if self.text_color == "smart" else QColor(self.text_color)
+            past, fut = QColor(act), QColor(act)
+            past.setAlphaF(0.68)
+            fut.setAlphaF(0.45)
+        # koyu yazıya açık, açık yazıya koyu gölge
+        return act, past, fut, QColor("white") if luminance(act) < 0.18 else QColor("black")
+
+    def set_text_color(self, value):
+        self.text_color = value
+        self.save("text_color", value)
+        self.sampled_bg = None
+        self.update_smart_color(force=True)
+
+    def pick_text_color(self):
+        start = self.text_colors()[0]
+        c = QColorDialog.getColor(start, None, "Yazı rengi seç")
+        if c.isValid():
+            self.set_text_color(c.name())
 
     # ---------------------------------------------------------------- otomatik gizlenme
     def update_visibility(self, now, dt):
@@ -1215,6 +1376,7 @@ class LyricsOverlay(QWidget):
         p.setOpacity(self.fade)
         W, H = self.width(), self.height()
         th = THEMES[self.theme]
+        c_act, c_past, c_fut, c_shadow = self.text_colors()
         path = QPainterPath()
         path.addRoundedRect(QRectF(0.5, 0.5, W - 1, H - 1), 18, 18)
         transparent = th["bg"] is None or self.bg_opacity < 0.02
@@ -1261,7 +1423,7 @@ class LyricsOverlay(QWidget):
             elif self.version_warn and self.lines and self.offset_src != "auto":
                 txt += "   ⚠ farklı sürüm, kayabilir"
             txt = fm.elidedText(txt, Qt.ElideRight, W - 2 * self.PAD)
-            c = rgba(th["active"])
+            c = QColor(c_act)
             c.setAlphaF(0.6)
             p.setPen(c)
             hr = QRectF(self.PAD, 10, W - 2 * self.PAD, fm.height())
@@ -1272,8 +1434,7 @@ class LyricsOverlay(QWidget):
             f = self.lyric_font()
             f.setPixelSize(max(14, int(self.font_px * 0.75)))
             p.setFont(f)
-            c = rgba(th["past"])
-            p.setPen(c)
+            p.setPen(c_past)
             p.drawText(QRectF(self.PAD, top, W - 2 * self.PAD, H - top - 8),
                        Qt.AlignCenter | Qt.TextWordWrap, self.message)
             return
@@ -1285,7 +1446,6 @@ class LyricsOverlay(QWidget):
         area_h = H - top
         cy = top + area_h * 0.42
         tw = W - 2 * self.PAD
-        c_act, c_past, c_fut = rgba(th["active"]), rgba(th["past"]), rgba(th["future"])
         shadow_strength = 0.75 if transparent else 0.25
         flags = self.text_flags()
         now_t = self.now_pos() + self.offset_shown
@@ -1314,7 +1474,7 @@ class LyricsOverlay(QWidget):
             if ln == GAP:
                 self.draw_gap(p, rect, col, i, now_t, a)
             else:
-                sh = QColor(0, 0, 0)
+                sh = QColor(c_shadow)
                 sh.setAlphaF(min(1.0, col.alphaF() * shadow_strength))
                 p.setPen(sh)
                 p.drawText(rect.translated(0, 2), flags, ln)
@@ -1579,6 +1739,29 @@ class LyricsOverlay(QWidget):
             a.setCheckable(True)
             a.setChecked(name == self.theme)
             g.addAction(a)
+
+        cm = m.addMenu("Yazı rengi")
+        cg = QActionGroup(cm)
+
+        def color_item(label, value, icon_color=None):
+            a = cm.addAction(label, lambda v=value: self.set_text_color(v))
+            a.setCheckable(True)
+            a.setChecked(self.text_color == value)
+            if icon_color:
+                pm = QPixmap(16, 16)
+                pm.fill(QColor(icon_color))
+                a.setIcon(QIcon(pm))
+            cg.addAction(a)
+
+        color_item("Akıllı (arka planın zıttı)", "smart")
+        color_item("Temanın kendi rengi", "theme")
+        cm.addSeparator()
+        for name, hexv in TEXT_COLORS.items():
+            color_item(name, hexv, hexv)
+        cm.addSeparator()
+        if self.text_color not in ("smart", "theme") and self.text_color not in TEXT_COLORS.values():
+            color_item(f"Özel ({self.text_color})", self.text_color, self.text_color)
+        cm.addAction("Başka renk seç…", self.pick_text_color)
 
         om = m.addMenu(f"Arka plan saydamlığı (%{int(round(self.bg_opacity * 100))})")
         for v in (0, 25, 50, 65, 78, 90, 100):

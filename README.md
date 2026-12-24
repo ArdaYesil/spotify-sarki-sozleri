@@ -17,6 +17,7 @@ O an söylenen satır büyük ve parlak, söylenmiş satırlar üstte soluk, sı
 - **Müzik durunca kaybolur:** Spotify çalmıyorsa birkaç saniye sonra yavaşça gizlenir, müzik başlayınca geri gelir. `Ctrl+Alt+L` ile oyunun içinden de göster/gizle.
 - **Hafif:** Yalnızca ekranda bir şey değiştiğinde çizer. Ölçülen kullanım (tek çekirdeğin yüzdesi): boşta ~%0.2, şarkı çalarken ~%4, otomatik senkron dinlerken ~%5–8.
 - **Temalar:** Koyu, Spotify Yeşili, Gece Mavisi, Mor, Kırmızı, Şeffaf (sadece yazı).
+- **Akıllı yazı rengi:** Yazı, arkasında görünen rengin zıttına kendiliğinden döner (kırmızıda turkuaz, beyazda siyah…); istersen hazır ya da kendi seçtiğin rengi kullan.
 - **Tam ekranda görünür:** Pencere sürekli en üstte tutulur ve odak çalmaz; oyunun içinde tıklarsan oyun küçülmez.
 - **Tam ekran oyunları otomatik algılar:** Sözleri gizleyen "özel tam ekran" modunu fark eder; Minecraft gibi güvenle çevrilebilen oyunları kendiliğinden kenarlıksız tam ekrana alır, hile korumalı oyunlara (Valorant, CS2…) hiç dokunmaz. Elle de `Ctrl+Alt+F` ile yapılabilir.
 - **Kilitleme:** Tıklamalar pencereden geçip arkadaki uygulamaya gider.
@@ -107,6 +108,9 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 - **Kilitle (tıklamalar arkaya geçsin):** Pencere tıklanamaz olur, oyun ya da video oynarken yanlışlıkla tıklamazsın. Kilidi açmak için tepsideki yeşil simgeye sağ tıkla.
 - **Yazı boyutu**
 - **Tema**
+- **Yazı rengi:**
+  - *Akıllı (arka planın zıttı)*, varsayılan: arkada görünen renge saniyede bir bakılır, yazı renk çemberinde tam karşıdaki tona geçer. Yalnızca ters çevirmek yetmediği için (grinin tersi yine gridir) açıklığı da okunacak şekilde ayarlanır; gri tonlarda siyah ya da beyaz olur. Geçişler yumuşaktır.
+  - *Temanın kendi rengi*, 10 hazır renk ya da *Başka renk seç…*
 - **Arka plan saydamlığı:** `%0` seçilirse sadece yazı görünür. Fareyi üzerine getirince pencerenin sınırları ve sağ alt köşedeki boyutlandırma tutamağı belirir; böylece saydamken de taşıyıp boyutlandırabilirsin. Tıklamaların pencereden arkaya geçmesini istiyorsan **Kilitle**'yi aç.
 - **Ortalı yazı:** Varsayılan Spotify gibi sola yaslıdır.
 - **Şarkı adını göster:** Üstteki "▶ Şarkı • Sanatçı" satırı.
@@ -221,6 +225,7 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 - Spotify hesabına erişmez, giriş ya da anahtar istemez.
 - İnternete sadece **şarkı adı, sanatçı, albüm ve süre** gönderilir (lrclib.net'e, sözleri bulmak için).
 - Otomatik senkron için bilgisayarın sesi dinlenir ama **kaydedilmez ve hiçbir yere gönderilmez**; mikrofon kullanılmaz. İstemezsen menüden kapatabilirsin.
+- Akıllı yazı rengi, arka plan saydamken yalnızca pencerenin kapladığı alanın rengine bakar; görüntü **kaydedilmez ve gönderilmez**. Hile korumalı bir oyun öndeyken ekran **hiç okunmaz**, temanın rengi esas alınır.
 - Önbellek ve ayarlar yalnızca senin bilgisayarında durur.
 
 ---
