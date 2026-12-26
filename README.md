@@ -105,6 +105,7 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 
 - **Gizle / Göster (Ctrl+Alt+L):** Müzik yokken *Göster* dersen pencere müzik başlayana kadar açık kalır.
 - **Müzik çalmazken gizle:** Varsayılan olarak açık. Müzik durduktan 8 sn sonra pencere yavaşça kaybolur, müzik başlayınca geri gelir.
+- **Söz yokken:** Sözü bulunamayan, enstrümantal ya da reklam olan parçalarda ne olacağı. *İnce satıra küçül* (varsayılan) yalnızca şarkı adını gösterir ve pencerenin kalanına yapılan tıklamalar arkaya geçer; *Tamamen gizlen* pencereyi kaybeder (`Ctrl+Alt+L` ile o şarkı için gösterebilirsin); *Büyük kutu kalsın* eski görünümdür. Sözlü şarkı gelince pencere kendiliğinden eski boyutuna döner.
 - **Kilitle (tıklamalar arkaya geçsin):** Pencere tıklanamaz olur, oyun ya da video oynarken yanlışlıkla tıklamazsın. Kilidi açmak için tepsideki yeşil simgeye sağ tıkla.
 - **Yazı boyutu**
 - **Tema**
@@ -237,7 +238,7 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 | "Spotify'da bir şarkı çal" yazıyor | Spotify **masaüstü uygulamasının** açık olduğundan ve bir şarkı çaldığından emin ol. Web sürümü desteklenmez. |
 | "Spotify çalıyor ama şarkı bilgisini paylaşmıyor" yazıyor | Spotify, Windows'a şarkı bilgisini göndermiyor. Spotify → **Ayarlar** → **Görüntüle** → *Medya yerleşimi* bölümündeki **"Medya tuşlarını kullanırken masaüstü yerleşimini göster"** seçeneğini aç. (İngilizce arayüzde: *Settings → Display → Media overlay → Show desktop overlay when using media keys*.) |
 | Pencere hiç görünmüyor | Müzik çalmıyorsa *Müzik çalmazken gizle* yüzünden gizlenmiştir; müzik başlayınca gelir. Hemen görmek için `Ctrl+Alt+L`'ye bas. |
-| "Bu şarkı için söz bulunamadı" | Şarkı LRCLIB'de yok. Menüden **"Bu şarkının sözlerini yeniden ara"** dene. |
+| "söz bulunamadı" yazıyor | Şarkı LRCLIB'de yok. Sonradan eklenmiş olabileceği için, şarkı son aramadan 3 gün sonra çaldığında kendiliğinden yeniden aranır. Hemen denemek için menüden **"Bu şarkının sözlerini yeniden ara"**. |
 | Sözler şarkının önünde / gerisinde | Otomatik senkron açıksa şarkının ilk 1 dakikasında kendiliğinden düzelir. Başlıkta "⚠ farklı sürüm" yazıyorsa menüden **Başka söz sürümü dene**. Yine olmazsa menü → **Bu şarkının senkronu**. |
 | Otomatik senkron hep "henüz emin değil" diyor | Şarkıda vokal ortada değil, çok az vokal var ya da oyun/Discord sesi çok baskın. Bu durumda uygulama bilerek dokunmaz; elle ayarla. |
 | Oyunda sözler görünmüyor | Oyun özel tam ekranda. Oyunun ayarlarından **Kenarlıksız / Pencereli tam ekran** modunu seç ya da (hile korumalı değilse) oyun öndeyken `Ctrl+Alt+F`'ye bas. |

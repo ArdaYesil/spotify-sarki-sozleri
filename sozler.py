@@ -48,6 +48,7 @@ TEXT_COLORS = {
     "Beyaz": "#ffffff", "Siyah": "#000000", "Sarı": "#ffe14d", "Turuncu": "#ff9f43", "Kırmızı": "#ff5c5c",
     "Pembe": "#ff7ac6", "Mor": "#b98cff", "Mavi": "#5cb3ff", "Turkuaz": "#4de8e0", "Yeşil": "#4be07b",
 }
+NO_LYRICS_MODES = {"compact": "İnce satıra küçül", "hide": "Tamamen gizlen", "box": "Büyük kutu kalsın"}
 GAP = "\u0000gap"  # müzik arası (♪) satırı
 
 
@@ -200,8 +201,20 @@ def lookup_lyrics(title, artist, album, duration):
             for d in r.json() or []:
                 add(d)
     if not found:
-        return {"none": True}
+        return {"none": True, "at": time.time()}
     return {"candidates": rank_candidates(found, duration, title)[:12], "choice": 0, "for_dur": duration or None}
+
+
+RETRY_DAYS = 3  # söz bulunamayan şarkı, son aramadan bu kadar gün sonra çalarsa yeniden aranır
+
+
+def is_expired(res):
+    """"Bulunamadı" sonucu kalıcı değildir: söz sitesine sonradan eklenmiş olabilir.
+    Arama zamanı yazılmamış (eski sürümden kalma) kayıtlar da yeniden aranır."""
+    if res.get("candidates"):
+        return False
+    age = time.time() - float(res.get("at") or 0)
+    return not 0 <= age < RETRY_DAYS * 86400
 
 
 def key_hash(key):
@@ -231,7 +244,9 @@ class LyricsFetcher(QObject):
         try:
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
-                    self.done.emit(key, json.load(f))
+                    cached = json.load(f)
+                if not is_expired(cached):
+                    self.done.emit(key, cached)
                     return
         except Exception:
             pass
@@ -712,13 +727,18 @@ gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
 gdi32.DeleteDC.argtypes = [wintypes.HDC]
 
 
-def screen_color_under(hwnd, w=40, h=24):
+def screen_color_under(hwnd, w=40, h=24, part=None):
     """Pencerenin kapladığı alanda ekranda görünen baskın rengi bulur (okunamazsa None).
     Alan 40x24 noktaya indirgenir ve her kanalın ortancası alınır: yazılar alanın küçük bir kısmını
-    kapladığından ortanca, yazıyı değil arkasındaki rengi verir. Görüntü saklanmaz."""
+    kapladığından ortanca, yazıyı değil arkasındaki rengi verir. Görüntü saklanmaz.
+    `part`: pencerenin yalnızca bir bölümüne bakmak için (sol, üst, sağ, alt) oranları."""
     r = wintypes.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(r)) or r.right <= r.left or r.bottom <= r.top:
         return None
+    if part:
+        rw, rh = r.right - r.left, r.bottom - r.top
+        r = wintypes.RECT(r.left + int(part[0] * rw), r.top + int(part[1] * rh),
+                          r.left + max(1, int(part[2] * rw)), r.top + max(1, int(part[3] * rh)))
     buf = (ctypes.c_ubyte * (w * h * 4))()
     screen = user32.GetDC(None)
     if not screen:
@@ -980,6 +1000,14 @@ class LyricsOverlay(QWidget):
         # müzik çalmazken gizlenme
         self.HIDE_AFTER = 8.0      # müzik durduktan kaç sn sonra kaybolsun
         self.auto_hide = self.cfg.value("auto_hide", "true") == "true"
+        # söz yokken: "compact" ince satır, "hide" tamamen gizle, "box" büyük kutu
+        self.no_lyrics_mode = str(self.cfg.value("no_lyrics_mode", "compact"))
+        if self.no_lyrics_mode not in NO_LYRICS_MODES:
+            self.no_lyrics_mode = "compact"
+        self.no_lyrics = ""        # söz yoksa nedeni ("söz bulunamadı"…)
+        self.no_lyrics_peek = False  # "tamamen gizle" açıkken kullanıcı bu şarkıda Göster dedi
+        self.compact = False
+        self.compact_k = 0.0       # 0 büyük kutu … 1 ince satır (yumuşak geçiş)
         self.user_hidden = False   # kullanıcı Gizle dedi (menü / Ctrl+Alt+L)
         self.peek = False          # müzik yokken kullanıcı Göster dedi: müzik başlayana kadar açık kalsın
         self.last_playing = time.monotonic()
@@ -1110,9 +1138,11 @@ class LyricsOverlay(QWidget):
             self.offset = self.offset_shown = 0.0
             self.offset_src = ""
             self.version_warn = False
+            self.no_lyrics_peek = False
             self.syncer.reset()
             if not st["artist"] or not st["title"]:
                 self.message = "Reklam / bilinmeyen parça"
+                self.no_lyrics = "reklam / bilinmeyen parça"
             else:
                 self.message = "Sözler yükleniyor…"
                 self.pending_fetch = (key, st["title"], st["artist"], st["album"])
@@ -1140,10 +1170,12 @@ class LyricsOverlay(QWidget):
             return
         if res.get("error"):
             self.message = "Sözlere ulaşılamadı (internet?) – tekrar denenecek"
+            self.no_lyrics = "sözlere ulaşılamadı, tekrar denenecek"
             QTimer.singleShot(15000, lambda k=key: self.retry(k))
             return
         if not res.get("candidates"):
             self.message = "Bu şarkı için söz bulunamadı"
+            self.no_lyrics = "söz bulunamadı"
             return
         if not res.get("user") and not res.get("choice") and self.duration:
             made_for = res.get("for_dur")
@@ -1184,6 +1216,7 @@ class LyricsOverlay(QWidget):
         else:
             self.set_lines([], [])
             self.message = "♪  Enstrümantal  ♪"
+            self.no_lyrics = "♪ enstrümantal"
         self.syncer.reset()
 
     def on_autosync(self, gen, value):
@@ -1246,6 +1279,7 @@ class LyricsOverlay(QWidget):
 
     def set_lines(self, lines, times):
         self.lines, self.times = lines, times
+        self.no_lyrics = ""
         self.act = [0.0] * len(lines)
         self.idx = -1
         self.scroll = 0.0
@@ -1328,7 +1362,8 @@ class LyricsOverlay(QWidget):
                 self.title, self.artist, self.clk_playing, self.message, self.estimated, self.version_warn,
                 self.offset_src, self.theme, round(self.bg_opacity, 3), self.font_px, self.align_center,
                 self.show_header, self.hover, self.locked, self.width(), self.height(), len(self.lines),
-                round(self.fade, 2), self.layout_dirty, self.text_color, self.color_shown.rgb())
+                round(self.fade, 2), self.layout_dirty, self.text_color, self.color_shown.rgb(),
+                round(self.compact_k, 2), self.no_lyrics)
 
     # ---------------------------------------------------------------- yazı rengi
     def background_color(self):
@@ -1341,7 +1376,11 @@ class LyricsOverlay(QWidget):
         fg = user32.GetForegroundWindow()
         if fg and has_anticheat(window_exe(fg)):
             return QColor(theme_bg or "#121212")  # hile korumalı oyun öndeyken ekran hiç okunmaz
-        return screen_color_under(int(self.winId()))
+        part = None
+        if self.compact_k > 0:
+            c = self.compact_layout()[2]
+            part = (c.left() / self.width(), 0, c.right() / self.width(), min(1.0, c.height() / self.height()))
+        return screen_color_under(int(self.winId()), part=part)
 
     def update_smart_color(self, force=False):
         if self.text_color != "smart":
@@ -1392,6 +1431,17 @@ class LyricsOverlay(QWidget):
         idle = now - self.last_playing > self.HIDE_AFTER
         want = not self.user_hidden and (not self.auto_hide or not idle or self.peek
                                          or self.drag_off is not None or self.resizing)
+        loading = self.track_key is not None and not self.lines and not self.no_lyrics
+        if self.no_lyrics_mode == "hide" and not self.no_lyrics_peek:
+            # sözler aranırken önceki durum korunur; pencere bir görünüp bir kaybolmasın
+            if self.no_lyrics or (loading and not self.isVisible()):
+                want = False
+        if not loading:
+            self.compact = bool(self.no_lyrics) and self.no_lyrics_mode != "box"
+        target_k = 1.0 if self.compact else 0.0
+        self.compact_k += (target_k - self.compact_k) * (1 - math.exp(-dt * 9))
+        if abs(target_k - self.compact_k) < 0.01:
+            self.compact_k = target_k
         target = 1.0 if want else 0.0
         if want and not self.isVisible():
             self.fade = 0.0
@@ -1411,6 +1461,21 @@ class LyricsOverlay(QWidget):
                 pass
 
     # ---------------------------------------------------------------- çizim
+    def compact_layout(self):
+        """Söz yokken gösterilen ince satırın yazısı, yazı tipi ve dikdörtgeni. Pencerenin gerçek boyutu
+        değişmez; yalnızca üst kısmındaki bu satır çizilir, kalanı saydam ve tıklanabilir değildir."""
+        f = QFont("Segoe UI")
+        f.setPixelSize(max(12, int(self.font_px * 0.5)))
+        f.setWeight(QFont.DemiBold)
+        fm = QFontMetricsF(f)
+        icon = "▶" if self.clk_playing else "❚❚"
+        name = "  •  ".join(x for x in (self.title, self.artist) if x)
+        txt = f"{icon}  {name}  —  {self.no_lyrics or 'sözler aranıyor…'}"
+        txt = fm.elidedText(txt, Qt.ElideRight, self.width() - 36)
+        w, h = min(self.width(), fm.horizontalAdvance(txt) + 36), fm.height() + 14
+        x = (self.width() - w) / 2 if self.align_center else 0.0
+        return txt, f, QRectF(x, 0, w, h)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -1420,7 +1485,13 @@ class LyricsOverlay(QWidget):
         th = THEMES[self.theme]
         c_act, c_past, c_fut, c_shadow = self.text_colors()
         path = QPainterPath()
-        path.addRoundedRect(QRectF(0.5, 0.5, W - 1, H - 1), 18, 18)
+        frame = QRectF(0, 0, W, H)
+        if self.compact_k > 0:
+            c_txt, c_font, c_rect = self.compact_layout()
+            k = self.compact_k
+            frame = QRectF(c_rect.x() * k, 0, W + (c_rect.width() - W) * k, H + (c_rect.height() - H) * k)
+        radius = min(18.0, frame.height() / 2)
+        path.addRoundedRect(frame.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
         transparent = th["bg"] is None or self.bg_opacity < 0.02
         if th["bg"] is not None:
             bg = QColor(th["bg"])
@@ -1438,6 +1509,7 @@ class LyricsOverlay(QWidget):
                 # kenarlık + sağ alt köşedeki boyutlandırma tutamağı yalnızca fare üzerindeyken
                 p.setPen(QColor(255, 255, 255, 90))
                 p.drawPath(path)
+            if self.hover and self.compact_k == 0:
                 g = self.GRIP + 6
                 grip = QPainterPath()
                 grip.moveTo(W, H - g)
@@ -1450,6 +1522,15 @@ class LyricsOverlay(QWidget):
                 for d in (7, 12, 17):
                     p.drawLine(W - d, H - 5, W - 5, H - d)
         p.setClipPath(path)
+
+        if self.compact_k > 0.5:
+            p.setFont(c_font)
+            for dy, c, alpha in ((1, c_shadow, 0.6 if transparent else 0.2), (0, c_act, 0.8)):
+                c = QColor(c)
+                c.setAlphaF(alpha)
+                p.setPen(c)
+                p.drawText(c_rect.adjusted(18, dy, -14, dy), Qt.AlignLeft | Qt.AlignVCenter, c_txt)
+            return
 
         top = 8.0
         if self.show_header and self.title:
@@ -1548,6 +1629,8 @@ class LyricsOverlay(QWidget):
 
     # ---------------------------------------------------------------- fare
     def in_grip(self, pos):
+        if self.compact_k > 0:
+            return False
         g = self.GRIP + 6  # çizilen tutamakla aynı boyut
         return pos.x() > self.width() - g and pos.y() > self.height() - g
 
@@ -1728,7 +1811,13 @@ class LyricsOverlay(QWidget):
         else:
             self.user_hidden = False
             self.peek = True
+            self.no_lyrics_peek = True
         self.update_visibility(time.monotonic(), 0.0)
+
+    def set_no_lyrics_mode(self, mode):
+        self.no_lyrics_mode = mode
+        self.no_lyrics_peek = False
+        self.save("no_lyrics_mode", mode)
 
     def set_auto_hide(self, on):
         self.auto_hide = on
@@ -1762,6 +1851,13 @@ class LyricsOverlay(QWidget):
         ah.setCheckable(True)
         ah.setChecked(self.auto_hide)
         ah.toggled.connect(self.set_auto_hide)
+        nm = m.addMenu("Söz yokken")
+        ng = QActionGroup(nm)
+        for mode, label in NO_LYRICS_MODES.items():
+            a = nm.addAction(label, lambda v=mode: self.set_no_lyrics_mode(v))
+            a.setCheckable(True)
+            a.setChecked(mode == self.no_lyrics_mode)
+            ng.addAction(a)
         lock = m.addAction("Kilitle (tıklamalar arkaya geçsin)")
         lock.setCheckable(True)
         lock.setChecked(self.locked)
