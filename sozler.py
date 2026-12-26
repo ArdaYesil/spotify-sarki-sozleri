@@ -27,7 +27,7 @@ import ctypes
 import requests
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QObject, QRectF, QSettings, QPoint, QLockFile, QDir
 from PySide6.QtGui import (QPainter, QColor, QFont, QFontMetricsF, QPainterPath, QIcon, QPixmap,
-                           QAction, QActionGroup, QGuiApplication)
+                           QAction, QActionGroup, QGuiApplication, QLinearGradient)
 from PySide6.QtWidgets import QApplication, QWidget, QMenu, QSystemTrayIcon, QColorDialog
 
 APP_NAME = "SpotifySozler"
@@ -926,20 +926,50 @@ class HotkeyThread(QThread):
         self.wait(1000)
 
 
-def make_icon():
-    pm = QPixmap(64, 64)
+def draw_icon(size):
+    """Uygulamanın ikonu: bayrakları şarkı sözü satırları olan bir nota; ortadaki satır, uygulamadaki
+    gibi "söylenen satır" olarak vurgulu. Her boyut ayrı çizilir, küçükte çizgiler kalınlaşır."""
+    pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor("#1DB954"))
+    p.scale(size / 64, size / 64)
     p.setPen(Qt.NoPen)
-    p.drawEllipse(2, 2, 60, 60)
-    p.setBrush(QColor("#000000"))
-    for i, y in enumerate((18, 30, 42)):
-        w = 36 - i * 8
-        p.drawRoundedRect(32 - w // 2 - 4, y, w, 6, 3, 3)
+    bg = QLinearGradient(6, 2, 58, 62)
+    bg.setColorAt(0, QColor("#6d5bff"))
+    bg.setColorAt(1, QColor("#241a66"))
+    p.setBrush(bg)
+    p.drawRoundedRect(QRectF(1, 1, 62, 62), 16, 16)
+    small = size <= 24
+    white, hot = QColor("#ffffff"), QColor("#ffb347")
+    stem, bar = (7, 8) if small else (5, 6.5)
+    # nota: sap ve baş
+    p.setBrush(white)
+    p.drawRoundedRect(QRectF(25, 11, stem, 38), stem / 2, stem / 2)
+    p.save()
+    p.translate(21.5, 47)
+    p.rotate(-18)
+    p.drawEllipse(QRectF(-10.5, -7.5, 21, 15))
+    p.restore()
+    # bayraklar: söz satırları (geçmiş, söylenen, gelecek)
+    rows = ((11, 18, white), (23, 23, hot)) if small else ((11, 18, white), (21.5, 25, hot), (32, 15, white))
+    for i, (y, w, c) in enumerate(rows):
+        c = QColor(c)
+        if i == 2:
+            c.setAlphaF(0.6)
+        p.setBrush(c)
+        p.drawRoundedRect(QRectF(25, y, w + stem, bar), bar / 2, bar / 2)
+    p.setBrush(white)  # sap, satırların üstünde kesintisiz görünsün
+    p.drawRoundedRect(QRectF(25, 11, stem, 38), stem / 2, stem / 2)
     p.end()
-    return QIcon(pm)
+    return pm
+
+
+def make_icon():
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        icon.addPixmap(draw_icon(size))
+    return icon
 
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -2011,6 +2041,7 @@ class LyricsOverlay(QWidget):
 def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(make_icon())
     lock = QLockFile(os.path.join(QDir.tempPath(), APP_NAME + ".lock"))
     if not lock.tryLock(100):
         return  # zaten çalışıyor

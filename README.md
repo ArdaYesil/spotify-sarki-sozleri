@@ -1,4 +1,6 @@
-# 🎵 Spotify Şarkı Sözleri
+<img src="docs/ikon.png" width="96" alt="Uygulama ikonu">
+
+# Spotify Şarkı Sözleri
 
 Spotify'da dinlediğin şarkının sözlerini, Spotify'ın **"Sözler"** bölümündeki gibi **hareketli ve şarkıyla senkron** şekilde ekranın istediğin yerinde gösteren küçük bir Windows uygulaması.
 
@@ -71,7 +73,7 @@ Kurulan paketler:
 
 ### 3. Başlat
 
-`Baslat.bat` dosyasına **çift tıkla**. Konsol penceresi açılmadan sözler penceresi gelir ve saatin yanında yeşil bir simge belirir.
+`Baslat.bat` dosyasına **çift tıkla**. Konsol penceresi açılmadan sözler penceresi gelir ve saatin yanında mor nota simgesi belirir.
 
 Elle başlatmak istersen:
 
@@ -96,7 +98,7 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 | `Ctrl` + fare tekerleği | Yazı boyutunu değiştirir |
 | `Shift` + fare tekerleği | Arka plan saydamlığını değiştirir |
 | Sağ tık | Ayarlar menüsü |
-| Tepsideki yeşil simgeye tıkla | Pencereyi gizler / gösterir |
+| Tepsideki mor nota simgesine tıkla | Pencereyi gizler / gösterir |
 | `Ctrl` + `Alt` + `L` | Pencereyi gizler / gösterir (oyun öndeyken de çalışır) |
 | Tepsideki simgeye sağ tık | Ayarlar menüsü (pencere kilitliyken de çalışır) |
 | `Ctrl` + `Alt` + `F` | Öndeki oyunu kenarlıksız tam ekran yapar / geri alır |
@@ -106,7 +108,7 @@ Spotify'da bir şarkı çal; sözler birkaç saniye içinde gelir.
 - **Gizle / Göster (Ctrl+Alt+L):** Müzik yokken *Göster* dersen pencere müzik başlayana kadar açık kalır.
 - **Müzik çalmazken gizle:** Varsayılan olarak açık. Müzik durduktan 8 sn sonra pencere yavaşça kaybolur, müzik başlayınca geri gelir.
 - **Söz yokken:** Sözü bulunamayan, enstrümantal ya da reklam olan parçalarda ne olacağı. *İnce satıra küçül* (varsayılan) yalnızca şarkı adını gösterir ve pencerenin kalanına yapılan tıklamalar arkaya geçer; *Tamamen gizlen* pencereyi kaybeder (`Ctrl+Alt+L` ile o şarkı için gösterebilirsin); *Büyük kutu kalsın* eski görünümdür. Sözlü şarkı gelince pencere kendiliğinden eski boyutuna döner.
-- **Kilitle (tıklamalar arkaya geçsin):** Pencere tıklanamaz olur, oyun ya da video oynarken yanlışlıkla tıklamazsın. Kilidi açmak için tepsideki yeşil simgeye sağ tıkla.
+- **Kilitle (tıklamalar arkaya geçsin):** Pencere tıklanamaz olur, oyun ya da video oynarken yanlışlıkla tıklamazsın. Kilidi açmak için tepsideki mor nota simgesine sağ tıkla.
 - **Yazı boyutu**
 - **Tema**
 - **Yazı rengi:**
@@ -247,7 +249,7 @@ Uygulamanın bilgisayarda oluşturduğu şeyler:
 | Oyunda sözler görünmüyor | Oyun özel tam ekranda. Oyunun ayarlarından **Kenarlıksız / Pencereli tam ekran** modunu seç ya da (hile korumalı değilse) oyun öndeyken `Ctrl+Alt+F`'ye bas. |
 | `Ctrl+Alt+F` çalışmıyor | Kısayol başka bir program tarafından kullanılıyor olabilir (başlangıçta bildirim çıkar). Menüdeki **Tam ekran oyunlar → Kenarlıksız tam ekran yap** seçeneğini kullan. |
 | Oyunun F11 / tam ekran ayarını bilerek kullanmak istiyorum | Menü → **Tam ekran oyunlar** → *Otomatik algıla*'nın işaretini kaldır. |
-| Pencere kilitli, tıklanmıyor | Saatin yanındaki yeşil simgeye sağ tıkla → **Kilitle**'nin işaretini kaldır. |
+| Pencere kilitli, tıklanmıyor | Saatin yanındaki mor nota simgesine sağ tıkla → **Kilitle**'nin işaretini kaldır. |
 | Pencere ekranın bir köşesinde kayboldu | Tepsideki simgeye sağ tıkla → **Ekranın ortasına getir**. |
 | `python` bulunamadı hatası | Python'u yeniden kurup *"Add python.exe to PATH"* kutusunu işaretle. |
 
