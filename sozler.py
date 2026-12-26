@@ -389,8 +389,8 @@ class AutoSync(QObject):
     # Karar kuralları. Alakasız sözlerle yapılan testte eski kural denemelerin yarısında yanlış "buldum" diyordu.
     #   window: kabul edilen en büyük kaydırma (sn)   margin: ikinci adaya en az fark
     #   half: sesin iki yarısının ayrı ayrı desteği   apart: tutan iki tahmin arasında en az yeni ses (sn)
-    # Söz kaydının süresi şarkıyla tutuyorsa zamanlaması da büyük ölçüde doğrudur: yalnızca ince ayar yapılır.
-    SAME_VERSION = {"window": 1.5, "margin": 0.5, "half": 1.0, "apart": 20}
+    # Bu kurallar yalnızca süresi şarkıyla TUTMAYAN söz kayıtları içindir. Süresi tutan kayıtların zamanlaması
+    # konuşma tanımayla ölçüldü ve zaten doğru çıktı; onları "düzeltmek" sözleri bozuyordu, bu yüzden dokunulmaz.
     OTHER_VERSION = {"window": 8.0, "margin": 1.0, "half": 1.5, "apart": 30}
     AGREE = 0.3       # iki tahmin bu kadar yakınsa "tutuyor" sayılır (sn)
 
@@ -419,7 +419,7 @@ class AutoSync(QObject):
 
     def _wanted(self):
         ov = self.ov
-        return (ov.autosync_on and ov.clk_playing and not ov.tl_stale and ov.lines and not ov.estimated
+        return (ov.autosync_on and ov.version_warn and ov.clk_playing and not ov.tl_stale and ov.lines and not ov.estimated
                 and ov.offset_src != "manual" and ov.track_key is not None)
 
     def _run(self):
@@ -434,7 +434,7 @@ class AutoSync(QObject):
             return
         while self._alive:
             if not self._wanted():
-                self.state = "bekliyor"
+                self.state = "bekliyor" if self.ov.version_warn or not self.ov.lines else "gerek yok, sözler bu sürüme ait"
                 time.sleep(0.5)
                 continue
             try:
@@ -506,7 +506,7 @@ class AutoSync(QObject):
         times, lines = list(self.ov.times), list(self.ov.lines)
         if not times or len(times) != len(lines):
             return
-        rule = self.OTHER_VERSION if self.ov.version_warn else self.SAME_VERSION
+        rule = self.OTHER_VERSION
         lag, score, margin = estimate_offset(pos, feat, times, lines)
         sure = (margin >= rule["margin"] and abs(lag) <= rule["window"]
                 and halves_support(pos, feat, times, lines, lag) >= rule["half"])
@@ -1297,8 +1297,8 @@ class LyricsOverlay(QWidget):
     def load_offset(self):
         raw = str(self.cfg.value(self.offset_key(), "") or "")
         src, _, val = raw.partition(":")
-        # Önceki sürümlerin otomatik kayıtları ("auto", "auto2") yanlış olabilir; yok sayılır ve yeniden bulunur.
-        src = {"auto3": "auto", "auto2": "-", "auto": "-"}.get(src, src)
+        # Önceki sürümlerin otomatik kayıtları ("auto", "auto2", "auto3") yanlış olabilir; yok sayılır ve yeniden bulunur.
+        src = {"auto4": "auto", "auto3": "-", "auto2": "-", "auto": "-"}.get(src, src)
         if src == "-":
             val = ""
         try:
@@ -1320,7 +1320,7 @@ class LyricsOverlay(QWidget):
             self.syncer.reset()
         else:
             self.offset_src = src
-            self.cfg.setValue(self.offset_key(), f"{'auto3' if src == 'auto' else src}:{v}")
+            self.cfg.setValue(self.offset_key(), f"{'auto4' if src == 'auto' else src}:{v}")
 
     def retry(self, key):
         if key == self.track_key and not self.lines:
@@ -1976,7 +1976,7 @@ class LyricsOverlay(QWidget):
         sm.addAction("Sözler geride kalıyor → 0.3 sn öne al", lambda: self.set_offset(self.offset + 0.3))
         sm.addAction("Sözler önde gidiyor → 0.3 sn geri al", lambda: self.set_offset(self.offset - 0.3))
         sm.addAction("Sıfırla (otomatik senkron yeniden denesin)", lambda: self.set_offset(0.0))
-        asy = m.addAction("Otomatik senkron (sesi dinleyerek)")
+        asy = m.addAction("Farklı sürüm sözleri otomatik senkronla (sesi dinleyerek)")
         asy.setCheckable(True)
         asy.setChecked(self.autosync_on)
         asy.toggled.connect(self.set_autosync)
