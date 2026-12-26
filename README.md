@@ -176,12 +176,15 @@ Söz kaydı doğru sürüme ait olsa bile zamanlaması birkaç saniye kayık ola
 1. **Sesi dinler.** Windows'un "loopback" özelliğiyle hoparlöre giden ses, 16 kHz stereo olarak okunur. Ses **kaydedilmez, hiçbir yere gönderilmez**; sadece anlık olarak sayılara çevrilir.
 2. **Vokali ayırır.** Şarkılarda vokal neredeyse her zaman ortadadır (iki kanalda eşit), enstrümanlar sağa-sola yayılır. Her 20 ms'de 200–4000 Hz bandında orta kanalın (L+R) yan kanala (L−R) göre baskın olduğu kısmın enerjisi hesaplanır: bu "şu an vokal var mı" sinyalidir.
 3. **Sözlerle karşılaştırır.** Sözlerden iki beklenti çıkarılır: *satır söylenirken vokal yüksek olmalı* ve *satır başlarında vokal yükselmeli*. Ses sinyali bu beklentilerle −8 ile +8 sn arasındaki her kaydırma için (0.05 sn adımla) karşılaştırılır ve en iyi örtüşen kaydırma bulunur.
-4. **Emin olmadan dokunmaz.** En iyi kaydırma, ondan uzaktaki ikinci adaydan belirgin şekilde iyi olmalı ve **en az 10 sn arayla yapılan iki ayrı tahmin birbirini tutmalı**. Nakaratların tekrarlanmasından doğan yanlış eşleşmeler böylece elenir. Şarkı vokalsiz ya da vokal ortada değilse uygulama hiçbir şeyi değiştirmez.
-5. **Kontrol etmeyi sürdürür.** İlk tahmin 35 sn dinledikten sonra yapılır ve oturana kadar 5 sn'de bir yinelenir; genelde 40–70 sn içinde oturur. Oturduktan sonra da şarkı boyunca 15 sn'de bir yeniden kontrol edilir ve kayma görülürse düzeltilir. Sonuç şarkıya (ve seçili söz sürümüne) kaydedilir; şarkı tekrar çaldığında o değerle başlar. Şarkı değişince önceki şarkıdan kalan ses ve tahminler atılır. Dinlemenin kendisi tek çekirdeğin ~%0.3'ünü, tahminler oturana kadar ~%1.6'sını, sonrasında ~%0.5'ini kullanır.
+4. **Emin olmadan dokunmaz.** Yanlış bir "düzeltme", hiç düzeltmemekten kötüdür. Bu yüzden:
+   - Söz kaydının süresi şarkıyla tutuyorsa zamanlaması da büyük ölçüde doğrudur; en fazla **±1.5 sn'lik ince ayar** yapılır. Daha büyük kaydırma (±8 sn) yalnızca süre tutmuyorsa (farklı sürüm) ve çok daha güçlü kanıtla kabul edilir.
+   - En iyi kaydırma ikinci adaydan belirgin şekilde iyi olmalı, dinlenen sesin **ilk ve ikinci yarısı onu ayrı ayrı desteklemeli** ve en az 20 sn arayla yapılan iki tahmin tutmalıdır.
+   - Koşullar sağlanmazsa sözler kayıttaki zamanlamayla akar.
+5. **Kontrol etmeyi sürdürür.** İlk tahmin 35 sn dinledikten sonra yapılır ve oturana kadar 5 sn'de bir yinelenir; genelde 60–100 sn içinde oturur. Oturduktan sonra da şarkı boyunca 15 sn'de bir yeniden kontrol edilir ve kayma görülürse düzeltilir. Sonuç şarkıya (ve seçili söz sürümüne) kaydedilir; şarkı tekrar çaldığında o değerle başlar. Şarkı değişince önceki şarkıdan kalan ses ve tahminler atılır. Dinlemenin kendisi tek çekirdeğin ~%0.3'ünü, tahminler oturana kadar ~%1.6'sını, sonrasında ~%0.5'ini kullanır.
 
 Sözler kaydırılınca zıplamaz; ekrandaki zaman yeni değere yumuşakça kayar.
 
-Testlerde sözler bilerek −5 ile +7 sn arasında kaydırıldı; uygulama 60 sn dinlemeden sonra hepsini 0.1 sn hassasiyetle geri buldu.
+Kural, ses kayıtları bilerek **başka şarkıların sözleriyle** eşleştirilerek sınandı (verilen her karar yanlıştır): önceki kural 72 denemenin 35'inde yanlış karar veriyordu, bu kural 2'sinde. Doğru sözler −5 ile +4 sn arasında kaydırıldığında, vokali net olan şarkıda kaymayı 0.1 sn hassasiyetle geri buldu.
 
 ### 4. Çizim ve animasyon
 `LyricsOverlay`, çerçevesiz ve saydam bir **PySide6 (Qt)** penceresidir; her şeyi `QPainter` ile kendisi çizer:

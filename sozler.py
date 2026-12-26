@@ -323,6 +323,25 @@ def estimate_offset(pos, feat, times, lines, max_lag=8.0):
       2) satır başlarında vokal sinyali yükseliyor mu (başlangıç)
     Dönüş: (kaydırma sn, skor, ayrım). Skor, en iyi kaydırmanın diğerlerinden kaç standart sapma
     yukarıda olduğu; ayrım, en iyi tepe ile ondan uzak ikinci tepe arasındaki fark."""
+    lags, comb = match_curve(pos, feat, times, lines, max_lag)
+    b = int(comb.argmax())
+    far = abs(lags - lags[b]) > 0.8
+    second = comb[far].max() if far.any() else 0.0
+    return float(lags[b]), float(comb[b]), float(comb[b] - second)
+
+
+def halves_support(pos, feat, times, lines, lag):
+    """Dinlenen sesin ilk ve ikinci yarısı bu kaydırmayı birbirinden bağımsız destekliyor mu?
+    İki yarının bu kaydırmadaki skorlarının küçüğü döner."""
+    h, out = len(pos) // 2, []
+    for part in (slice(0, h), slice(h, None)):
+        lags, comb = match_curve(pos[part], feat[part], times, lines)
+        out.append(float(comb[abs(lags - lag) <= 0.25].max()))
+    return min(out)
+
+
+def match_curve(pos, feat, times, lines, max_lag=8.0):
+    """Her kaydırma için sesin sözlerle ne kadar örtüştüğü: (kaydırmalar, skorlar)."""
     import numpy as np
     f = np.asarray(feat, dtype=float)
     p = np.asarray(pos, dtype=float)
@@ -355,11 +374,7 @@ def estimate_offset(pos, feat, times, lines, max_lag=8.0):
             on = np.exp(-0.5 * (dist / 0.12) ** 2)
             if on.std() > 1e-6:
                 c_on[i] = np.mean(g_on * _z(np, on))
-    comb = (_z(np, c_act) + _z(np, c_on)) / 2
-    b = int(np.argmax(comb))
-    far = np.abs(lags - lags[b]) > 0.8
-    second = comb[far].max() if far.any() else 0.0
-    return float(lags[b]), float(comb[b]), float(comb[b] - second)
+    return lags, (_z(np, c_act) + _z(np, c_on)) / 2
 
 
 class AutoSync(QObject):
@@ -371,9 +386,13 @@ class AutoSync(QObject):
     KEEP_SEC = 120    # en fazla ne kadar geriye bakılır
     EVERY = 5         # oturana kadar kaç saniyede bir tahmin yapılır
     RECHECK = 15      # oturduktan sonra kaç saniyede bir yeniden kontrol edilir
-    MIN_MARGIN = 0.5  # en iyi kaydırma, uzaktaki ikinci adaydan en az bu kadar iyi olmalı
+    # Karar kuralları. Alakasız sözlerle yapılan testte eski kural denemelerin yarısında yanlış "buldum" diyordu.
+    #   window: kabul edilen en büyük kaydırma (sn)   margin: ikinci adaya en az fark
+    #   half: sesin iki yarısının ayrı ayrı desteği   apart: tutan iki tahmin arasında en az yeni ses (sn)
+    # Söz kaydının süresi şarkıyla tutuyorsa zamanlaması da büyük ölçüde doğrudur: yalnızca ince ayar yapılır.
+    SAME_VERSION = {"window": 1.5, "margin": 0.5, "half": 1.0, "apart": 20}
+    OTHER_VERSION = {"window": 8.0, "margin": 1.0, "half": 1.5, "apart": 30}
     AGREE = 0.3       # iki tahmin bu kadar yakınsa "tutuyor" sayılır (sn)
-    APART = 10        # birbirini tutması gereken tahminler arasında en az bu kadar yeni ses olmalı (sn)
 
     def __init__(self, overlay):
         super().__init__()
@@ -487,21 +506,24 @@ class AutoSync(QObject):
         times, lines = list(self.ov.times), list(self.ov.lines)
         if not times or len(times) != len(lines):
             return
+        rule = self.OTHER_VERSION if self.ov.version_warn else self.SAME_VERSION
         lag, score, margin = estimate_offset(pos, feat, times, lines)
+        sure = (margin >= rule["margin"] and abs(lag) <= rule["window"]
+                and halves_support(pos, feat, times, lines, lag) >= rule["half"])
         with self.lock:
             if gen != self.gen:
                 return  # hesap sürerken şarkı değişti
             self.last = (lag, score, margin)
-            if margin < self.MIN_MARGIN:
+            if not sure:
                 if self.settled is None:
                     self.state = "dinleniyor (henüz emin değil)"
                 return
             self.estimates = (self.estimates + [(heard, lag)])[-8:]
-        # en az APART sn arayla yapılmış ve birbirini tutan iki tahmin gerekir;
+        # en az rule["apart"] sn arayla yapılmış ve birbirini tutan iki tahmin gerekir;
         # nakarat tekrarlarından kaynaklanan tek seferlik yanlış eşleşmeler böyle elenir
         agreeing = [l for h, l in self.estimates if abs(l - lag) <= self.AGREE]
         spread = [h for h, l in self.estimates if abs(l - lag) <= self.AGREE]
-        if len(agreeing) >= 2 and max(spread) - min(spread) >= self.APART:
+        if len(agreeing) >= 2 and max(spread) - min(spread) >= rule["apart"]:
             import statistics
             value = round(statistics.median(agreeing), 2)
             self.state = f"oturdu ({value:+.2f} sn), {self.RECHECK} sn'de bir kontrol ediliyor"
@@ -1245,8 +1267,8 @@ class LyricsOverlay(QWidget):
     def load_offset(self):
         raw = str(self.cfg.value(self.offset_key(), "") or "")
         src, _, val = raw.partition(":")
-        # Eski sürümün "auto" kayıtları kaymış saatle hesaplanmış olabilir; yok sayılır ve yeniden bulunur.
-        src = {"auto2": "auto", "auto": "-"}.get(src, src)
+        # Önceki sürümlerin otomatik kayıtları ("auto", "auto2") yanlış olabilir; yok sayılır ve yeniden bulunur.
+        src = {"auto3": "auto", "auto2": "-", "auto": "-"}.get(src, src)
         if src == "-":
             val = ""
         try:
@@ -1268,7 +1290,7 @@ class LyricsOverlay(QWidget):
             self.syncer.reset()
         else:
             self.offset_src = src
-            self.cfg.setValue(self.offset_key(), f"{'auto2' if src == 'auto' else src}:{v}")
+            self.cfg.setValue(self.offset_key(), f"{'auto3' if src == 'auto' else src}:{v}")
 
     def retry(self, key):
         if key == self.track_key and not self.lines:
