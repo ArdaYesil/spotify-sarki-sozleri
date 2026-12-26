@@ -100,7 +100,8 @@ class MediaWatcher(QThread):
         est = pos + age if (playing and valid) else pos
         return {"ok": True, "title": props.title or "", "artist": props.artist or "",
                 "album": props.album_title or "", "playing": playing, "pos": pos,
-                "est": est, "valid": valid, "end": end}
+                "est": est, "valid": valid, "end": end,
+                "upd": str(tl.last_updated_time), "mono": time.monotonic()}
 
 
 # --------------------------------------------------------------------------- Söz bulma
@@ -200,7 +201,7 @@ def lookup_lyrics(title, artist, album, duration):
                 add(d)
     if not found:
         return {"none": True}
-    return {"candidates": rank_candidates(found, duration, title)[:12], "choice": 0}
+    return {"candidates": rank_candidates(found, duration, title)[:12], "choice": 0, "for_dur": duration or None}
 
 
 def key_hash(key):
@@ -348,13 +349,13 @@ def estimate_offset(pos, feat, times, lines, max_lag=8.0):
 
 class AutoSync(QObject):
     """Arka planda sesi dinleyip şarkının senkron kaydırmasını bulur."""
-    found = Signal(str, float)
-    status = Signal(str)
+    found = Signal(int, float)  # (dinleme oturumu, kaydırma)
 
     BATCH = 5         # sesten bir seferde kaç adım (5 x 20 ms = 0.1 sn) okunup birlikte işlenir
     MIN_SEC = 35      # tahmin için gereken en az dinleme süresi
     KEEP_SEC = 120    # en fazla ne kadar geriye bakılır
-    EVERY = 5         # kaç saniyede bir tahmin yapılır
+    EVERY = 5         # oturana kadar kaç saniyede bir tahmin yapılır
+    RECHECK = 15      # oturduktan sonra kaç saniyede bir yeniden kontrol edilir
     MIN_MARGIN = 0.5  # en iyi kaydırma, uzaktaki ikinci adaydan en az bu kadar iyi olmalı
     AGREE = 0.3       # iki tahmin bu kadar yakınsa "tutuyor" sayılır (sn)
     APART = 10        # birbirini tutması gereken tahminler arasında en az bu kadar yeni ses olmalı (sn)
@@ -366,15 +367,17 @@ class AutoSync(QObject):
         self.available = True
         self.state = "bekliyor"
         self._alive = True
+        self.gen = 0      # her şarkı / söz sürümü yeni bir dinleme oturumudur
         self.reset()
         threading.Thread(target=self._run, daemon=True).start()
 
     def reset(self):
         with getattr(self, "lock", threading.Lock()):
+            self.gen += 1  # eski şarkıdan kalan ses ve tahminler artık kabul edilmez
             self.pos, self.feat = [], []
             self.estimates = []
             self.heard = 0.0
-            self.done = False
+            self.settled = None  # bu oturumda bulunan kaydırma
             self.next_est = 0.0
 
     def stop(self):
@@ -382,7 +385,7 @@ class AutoSync(QObject):
 
     def _wanted(self):
         ov = self.ov
-        return (ov.autosync_on and ov.clk_playing and not self.done and ov.lines and not ov.estimated
+        return (ov.autosync_on and ov.clk_playing and not ov.tl_stale and ov.lines and not ov.estimated
                 and ov.offset_src != "manual" and ov.track_key is not None)
 
     def _run(self):
@@ -397,8 +400,7 @@ class AutoSync(QObject):
             return
         while self._alive:
             if not self._wanted():
-                if not self.done:
-                    self.state = "bekliyor"
+                self.state = "bekliyor"
                 time.sleep(0.5)
                 continue
             try:
@@ -407,9 +409,9 @@ class AutoSync(QObject):
                 with mic.recorder(samplerate=SR, channels=2, blocksize=int(SR * 0.3)) as rec:
                     fx = FeatureExtractor()
                     buf = None
-                    key = self.ov.track_key
+                    gen = self.gen
                     self.state = "dinleniyor"
-                    while self._alive and self._wanted() and self.ov.track_key == key:
+                    while self._alive and self._wanted() and self.gen == gen:
                         chunk = self._read_audio(rec, np)
                         if chunk is None or not len(chunk):
                             continue
@@ -425,7 +427,7 @@ class AutoSync(QObject):
                         rest = len(buf) - n * HOP
                         for j, v in enumerate(values):
                             hop_end = p_end - (rest + (n - 1 - j) * HOP) / SR
-                            self._add(key, hop_end - WIN / SR / 2, v)
+                            self._add(gen, hop_end - WIN / SR / 2, v)
                         buf = buf[n * HOP:]
             except Exception:
                 self.state = "ses aygıtı okunamadı"
@@ -446,8 +448,10 @@ class AutoSync(QObject):
                 self._drain_ok = False
         return rec.record(numframes=HOP * self.BATCH)
 
-    def _add(self, key, p, value):
+    def _add(self, gen, p, value):
         with self.lock:
+            if gen != self.gen:
+                return
             if self.pos and abs(p - (self.pos[-1] + FEAT_HOP)) > 0.6:
                 self.pos, self.feat = [], []  # ileri/geri sarıldı
             self.pos.append(p)
@@ -459,21 +463,25 @@ class AutoSync(QObject):
             n = len(self.pos)
             ready = n * FEAT_HOP >= self.MIN_SEC and time.monotonic() >= self.next_est
             if ready:
-                self.next_est = time.monotonic() + self.EVERY
+                self.next_est = time.monotonic() + (self.EVERY if self.settled is None else self.RECHECK)
                 pos, feat, heard = list(self.pos), list(self.feat), self.heard
         if ready:
-            self._estimate(key, pos, feat, heard)
+            self._estimate(gen, pos, feat, heard)
 
-    def _estimate(self, key, pos, feat, heard):
+    def _estimate(self, gen, pos, feat, heard):
         times, lines = list(self.ov.times), list(self.ov.lines)
-        if not times:
+        if not times or len(times) != len(lines):
             return
         lag, score, margin = estimate_offset(pos, feat, times, lines)
-        self.last = (lag, score, margin)
-        if margin < self.MIN_MARGIN:
-            self.state = "dinleniyor (henüz emin değil)"
-            return
-        self.estimates.append((heard, lag))
+        with self.lock:
+            if gen != self.gen:
+                return  # hesap sürerken şarkı değişti
+            self.last = (lag, score, margin)
+            if margin < self.MIN_MARGIN:
+                if self.settled is None:
+                    self.state = "dinleniyor (henüz emin değil)"
+                return
+            self.estimates = (self.estimates + [(heard, lag)])[-8:]
         # en az APART sn arayla yapılmış ve birbirini tutan iki tahmin gerekir;
         # nakarat tekrarlarından kaynaklanan tek seferlik yanlış eşleşmeler böyle elenir
         agreeing = [l for h, l in self.estimates if abs(l - lag) <= self.AGREE]
@@ -481,11 +489,9 @@ class AutoSync(QObject):
         if len(agreeing) >= 2 and max(spread) - min(spread) >= self.APART:
             import statistics
             value = round(statistics.median(agreeing), 2)
-            self.state = f"oturdu ({value:+.2f} sn)"
-            if key == self.ov.track_key:
-                self.found.emit(key, value)
-            if len(agreeing) >= 3:
-                self.done = True  # kesinleşti; işlemciyi yormamak için bu şarkıda dinlemeyi bırak
+            self.state = f"oturdu ({value:+.2f} sn), {self.RECHECK} sn'de bir kontrol ediliyor"
+            self.settled = value
+            self.found.emit(gen, value)
 
 
 # --------------------------------------------------------------------------- Yardımcılar
@@ -989,7 +995,9 @@ class LyricsOverlay(QWidget):
         self.title = self.artist = ""
         self.duration = 0.0
         self.clk_base, self.clk_mono, self.clk_playing = 0.0, time.monotonic(), False
-        self.last_raw = None
+        self.last_upd = self.last_end = None  # Spotify'ın son konum bildirimi
+        self.tl_stale = False                 # konum/süre hâlâ önceki şarkıya mı ait
+        self.track_since = time.monotonic()
 
         # söz durumu
         self.lines, self.times = [], []
@@ -1051,13 +1059,25 @@ class LyricsOverlay(QWidget):
     def now_pos(self):
         return self.clk_base + ((time.monotonic() - self.clk_mono) if self.clk_playing else 0.0)
 
-    def set_clock(self, pos, playing):
-        self.clk_base, self.clk_mono, self.clk_playing = pos, time.monotonic(), playing
+    def set_clock(self, pos, playing, at=None):
+        """`at`: konumun ölçüldüğü an (time.monotonic); verilmezse şimdi."""
+        self.clk_base, self.clk_mono, self.clk_playing = pos, at or time.monotonic(), playing
 
     def fetch_current(self):
-        if self.pending_fetch and self.pending_fetch[0] == self.track_key:
-            self.fetcher.fetch(*self.pending_fetch)
+        if not self.pending_fetch or self.pending_fetch[0] != self.track_key:
+            self.pending_fetch = None
+            return
+        if self.tl_stale and time.monotonic() - self.track_since < 3:
+            self.fetch_timer.start()  # yeni şarkının süresi henüz gelmedi; yanlış süreyle söz arama
+            return
+        self.fetcher.fetch(*self.pending_fetch, self.duration)
         self.pending_fetch = None
+
+    def timeline_is_old(self, st):
+        """Şarkı değiştiğinde Spotify önce adı, konumu ise bazen daha sonra bildirir. Gelen konum hâlâ
+        önceki şarkıya mı ait? (zaman damgası da süre de değişmemişse evet)"""
+        return (self.last_upd is not None and st.get("upd") == self.last_upd and st["end"] == self.last_end
+                and st["est"] > 2)
 
     def on_state(self, st):
         if not st.get("ok"):
@@ -1075,11 +1095,16 @@ class LyricsOverlay(QWidget):
             self.clk_playing = False
             return
         key = st["title"] + "\x1f" + st["artist"]
-        self.duration = st["end"]
+        upd, at = st.get("upd"), st.get("mono")
+        new_timeline = upd is None or upd != self.last_upd
         if key != self.track_key:
+            self.tl_stale = self.timeline_is_old(st)
+            self.track_since = time.monotonic()
+            self.duration = 0.0 if self.tl_stale else st["end"]
             self.track_key = key
             self.title, self.artist = st["title"], st["artist"]
-            self.set_clock(st["est"], st["playing"])
+            # konum eski şarkıdan kalmaysa yeni şarkı şimdi başladı say; gerçek konum gelince düzelir
+            self.set_clock(0.0 if self.tl_stale else st["est"], st["playing"], at)
             self.set_lines([], [])
             self.res = self.cand = None
             self.offset = self.offset_shown = 0.0
@@ -1090,18 +1115,25 @@ class LyricsOverlay(QWidget):
                 self.message = "Reklam / bilinmeyen parça"
             else:
                 self.message = "Sözler yükleniyor…"
-                self.pending_fetch = (key, st["title"], st["artist"], st["album"], st["end"])
+                self.pending_fetch = (key, st["title"], st["artist"], st["album"])
                 self.fetch_timer.start()  # şarkı 0.7 sn değişmeden kalırsa aranır
         else:
-            cur = self.now_pos()
-            if st["playing"] != self.clk_playing or not st["playing"]:
-                self.set_clock(st["est"], st["playing"])
-            elif st["valid"]:
-                if abs(st["est"] - cur) > 0.6:
-                    self.set_clock(st["est"], True)
-            elif st["pos"] != self.last_raw:
-                self.set_clock(st["pos"], True)
-        self.last_raw = st["pos"]
+            if st["playing"] != self.clk_playing:
+                # duraklat/devam: konum bildirimi gecikebilir, kendi saatimizi dondur/sürdür
+                self.set_clock(self.now_pos(), st["playing"])
+            if new_timeline:
+                self.tl_stale = False
+                self.duration = st["end"]
+                if self.cand:
+                    d = dur_diff(self.cand, self.duration)
+                    self.version_warn = d is not None and d > MATCH_TOL
+                # Her yeni bildirimde (~4,5 sn'de bir) saat Spotify'a eşitlenir. Küçük fark yumuşakça,
+                # büyük fark (ileri/geri sarma, şarkı başı) hemen kapatılır.
+                target = st["est"] if st["valid"] or not st["playing"] else st["pos"]
+                now = time.monotonic()
+                err = target + ((now - (at or now)) if st["playing"] else 0.0) - self.now_pos()
+                self.set_clock(self.now_pos() + (err if abs(err) > 0.15 else err * 0.5), st["playing"])
+        self.last_upd, self.last_end = upd, st["end"]
 
     def on_lyrics(self, key, res):
         if key != self.track_key:
@@ -1113,6 +1145,11 @@ class LyricsOverlay(QWidget):
         if not res.get("candidates"):
             self.message = "Bu şarkı için söz bulunamadı"
             return
+        if not res.get("user") and not res.get("choice") and self.duration:
+            made_for = res.get("for_dur")
+            if made_for and abs(made_for - self.duration) > MATCH_TOL:
+                return self.refetch()  # başka bir süre için aranmış
+            res["candidates"] = rank_candidates(res["candidates"], self.duration, self.title)
         self.res = res
         self.apply_candidate()
 
@@ -1148,11 +1185,11 @@ class LyricsOverlay(QWidget):
             self.set_lines([], [])
             self.message = "♪  Enstrümantal  ♪"
         self.syncer.reset()
-        if self.offset_src == "auto":
-            self.syncer.done = True  # bu şarkı daha önce otomatik senkronlandı, tekrar dinlemeye gerek yok
 
-    def on_autosync(self, key, value):
-        if key == self.track_key and self.offset_src != "manual":
+    def on_autosync(self, gen, value):
+        if gen != self.syncer.gen or self.offset_src == "manual":
+            return
+        if self.offset_src != "auto" or abs(value - self.offset) > 0.1:  # önemsiz farkta sözleri oynatma
             self.set_offset(value, "auto")
 
     def set_autosync(self, on):
@@ -1163,6 +1200,7 @@ class LyricsOverlay(QWidget):
         if not self.res or len(self.res["candidates"]) < 2:
             return
         self.res["choice"] = (self.res.get("choice", 0) + 1) % len(self.res["candidates"])
+        self.res["user"] = True
         save_cache(self.track_key, self.res)
         self.apply_candidate()
 
@@ -1174,6 +1212,10 @@ class LyricsOverlay(QWidget):
     def load_offset(self):
         raw = str(self.cfg.value(self.offset_key(), "") or "")
         src, _, val = raw.partition(":")
+        # Eski sürümün "auto" kayıtları kaymış saatle hesaplanmış olabilir; yok sayılır ve yeniden bulunur.
+        src = {"auto2": "auto", "auto": "-"}.get(src, src)
+        if src == "-":
+            val = ""
         try:
             self.offset, self.offset_src = float(val), src
         except ValueError:
@@ -1193,7 +1235,7 @@ class LyricsOverlay(QWidget):
             self.syncer.reset()
         else:
             self.offset_src = src
-            self.cfg.setValue(self.offset_key(), f"{src}:{v}")
+            self.cfg.setValue(self.offset_key(), f"{'auto2' if src == 'auto' else src}:{v}")
 
     def retry(self, key):
         if key == self.track_key and not self.lines:
@@ -1792,7 +1834,7 @@ class LyricsOverlay(QWidget):
         asy.toggled.connect(self.set_autosync)
         if self.autosync_on:
             st = "elle ayarlandı" if self.offset_src == "manual" else self.syncer.state
-            if self.offset_src == "auto" and self.syncer.done:
+            if self.offset_src == "auto" and self.syncer.settled is None:
                 st = f"oturdu ({self.offset:+.1f} sn)"
             m.addAction(f"      durum: {st}").setEnabled(False)
         n = len(self.res["candidates"]) if self.res else 0

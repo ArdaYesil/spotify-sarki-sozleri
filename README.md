@@ -156,7 +156,7 @@ Uygulamadan çıkınca kenarlıksız yapılan pencereler otomatik olarak eski ha
 ### 1. Çalan şarkıyı ve süreyi okuma
 Spotify, Windows'un **Global System Media Transport Controls (SMTC)** sistemine — ses düğmesine basınca çıkan medya kutusunun kullandığı sisteme — şarkı adını, sanatçıyı, albümü, şarkı süresini, o anki konumu ve çalma/duraklatma durumunu bildirir. `MediaWatcher` arka planda saniyede 4 kez bu bilgiyi `winrt` paketiyle okur.
 
-Spotify konumu her saniye göndermez; sadece "şu an 1:54'teydi, bu bilgi şu saatte güncellendi" der. Uygulama bu zaman damgasından geçen süreyi ekleyerek gerçek konumu hesaplar ve kendi saatini milisaniye hassasiyetinde ilerletir. Kullanıcı şarkıyı ileri sardığında ya da duraklattığında fark 0.6 saniyeyi aşınca saat yeniden eşitlenir; böylece sözler titremeden akar.
+Spotify konumu her saniye göndermez; sadece "şu an 1:54'teydi, bu bilgi şu saatte güncellendi" der. Uygulama bu zaman damgasından geçen süreyi ekleyerek gerçek konumu hesaplar ve kendi saatini milisaniye hassasiyetinde ilerletir. Spotify yaklaşık 4,5 saniyede bir yeni konum bildirir; her bildirimde saat yeniden eşitlenir (küçük farklar yumuşakça, ileri/geri sarma gibi büyük farklar hemen). Şarkı değişirken yeni ad gelmiş ama konum ve süre hâlâ eski şarkıya aitse bunlar kullanılmaz: saat sıfırdan başlatılır, söz araması doğru süre gelene kadar bekler.
 
 ### 2. Sözleri bulma
 `LyricsFetcher`, şarkı değişince ücretsiz ve açık bir söz veritabanı olan **[LRCLIB](https://lrclib.net)**'e sorar. Sırasıyla şunları dener:
@@ -176,7 +176,7 @@ Söz kaydı doğru sürüme ait olsa bile zamanlaması birkaç saniye kayık ola
 2. **Vokali ayırır.** Şarkılarda vokal neredeyse her zaman ortadadır (iki kanalda eşit), enstrümanlar sağa-sola yayılır. Her 20 ms'de 200–4000 Hz bandında orta kanalın (L+R) yan kanala (L−R) göre baskın olduğu kısmın enerjisi hesaplanır: bu "şu an vokal var mı" sinyalidir.
 3. **Sözlerle karşılaştırır.** Sözlerden iki beklenti çıkarılır: *satır söylenirken vokal yüksek olmalı* ve *satır başlarında vokal yükselmeli*. Ses sinyali bu beklentilerle −8 ile +8 sn arasındaki her kaydırma için (0.05 sn adımla) karşılaştırılır ve en iyi örtüşen kaydırma bulunur.
 4. **Emin olmadan dokunmaz.** En iyi kaydırma, ondan uzaktaki ikinci adaydan belirgin şekilde iyi olmalı ve **en az 10 sn arayla yapılan iki ayrı tahmin birbirini tutmalı**. Nakaratların tekrarlanmasından doğan yanlış eşleşmeler böylece elenir. Şarkı vokalsiz ya da vokal ortada değilse uygulama hiçbir şeyi değiştirmez.
-5. **Oturunca bırakır.** Kaydırma kesinleşince o şarkı (ve seçili söz sürümü) için kaydedilir ve dinleme durur; şarkı tekrar çaldığında tekrar dinlemeye gerek kalmaz. Genelde 40–70 sn içinde oturur. Ses 50 ms'de bir, biriken veri bir seferde alınarak okunur; dinlemenin kendisi tek çekirdeğin ~%0.3'ünü, 5 sn'de bir yapılan tahminler ~%1.6'sını kullanır.
+5. **Kontrol etmeyi sürdürür.** İlk tahmin 35 sn dinledikten sonra yapılır ve oturana kadar 5 sn'de bir yinelenir; genelde 40–70 sn içinde oturur. Oturduktan sonra da şarkı boyunca 15 sn'de bir yeniden kontrol edilir ve kayma görülürse düzeltilir. Sonuç şarkıya (ve seçili söz sürümüne) kaydedilir; şarkı tekrar çaldığında o değerle başlar. Şarkı değişince önceki şarkıdan kalan ses ve tahminler atılır. Dinlemenin kendisi tek çekirdeğin ~%0.3'ünü, tahminler oturana kadar ~%1.6'sını, sonrasında ~%0.5'ini kullanır.
 
 Sözler kaydırılınca zıplamaz; ekrandaki zaman yeni değere yumuşakça kayar.
 
